@@ -7,7 +7,7 @@ const config: ExpoConfig = {
   version: '1.0.0',
   scheme: 'pocketfx',
   orientation: 'portrait',
-  userInterfaceStyle: 'light',
+  userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   platforms: ['ios', 'web'],
   ios: {

@@ -4,17 +4,16 @@ import { prefsSchema, type Preferences, type RecordData } from './domain';
 import { loadPreferences, loadRecords, patchPreferences, saveRecord } from './data/repository';
 import { accountConfigured, supabase, sync, SyncConflict } from './services/account';
 import { travelNative } from '../modules/travel-native';
+import { report, subscribeIssues, type ErrorContext, type Issue } from './errors';
 
-export function errorText(error: unknown) {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
-}
+export type ActiveIssue = Issue & { retry?: () => void };
 function useModel() {
   const [namespace, setNamespace] = useState('guest');
   const [records, setRecords] = useState<RecordData[]>([]);
   const [preferences, setPreferences] = useState<Preferences>(prefsSchema.parse({}));
   const [ready, setReady] = useState(false);
   const [loadedNamespace, setLoadedNamespace] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [error, setIssue] = useState<ActiveIssue | null>(null);
   const [busy, setBusy] = useState(false);
   const [pro, setPro] = useState(false);
   const [syncStatus, setSyncStatus] = useState('On this device');
@@ -22,16 +21,22 @@ function useModel() {
   const [notice, setNotice] = useState<{ text: string; undo: RecordData | null } | null>(null);
   const namespaceRef = useRef(namespace);
   namespaceRef.current = namespace;
+  // Single entry point for surfacing a failure: normalizes it, logs it for developers and shows a calm banner.
+  const setError = useCallback((cause: unknown, context?: ErrorContext, retry?: () => void) => {
+    const issue = report(cause, context);
+    setIssue(issue ? { ...issue, retry } : null);
+  }, []);
+  const clearError = useCallback(() => setIssue(null), []);
   const reload = useCallback(async () => {
     const target = namespaceRef.current;
     const [next, prefs] = await Promise.all([loadRecords(target), loadPreferences(target)]);
     if (namespaceRef.current !== target) return;
     setRecords(next); setPreferences(prefs); setLoadedNamespace(target); setReady(true);
   }, []);
-  const attempt = useCallback(async (action: () => Promise<void>) => {
-    setBusy(true); setError('');
-    try { await action(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
-  }, []);
+  const attempt = useCallback(async (action: () => Promise<void>, context?: ErrorContext) => {
+    setBusy(true); setIssue(null);
+    try { await action(); } catch (e) { setError(e, context); } finally { setBusy(false); }
+  }, [setError]);
   const syncNow = useCallback(async () => {
     const target = namespaceRef.current;
     if (target === 'guest') return;
@@ -42,23 +47,29 @@ function useModel() {
       await reload(); setSyncStatus('Synced'); setConflict(null);
     } catch (e) {
       if (target !== namespaceRef.current) return;
-      setSyncStatus('Needs attention');
+      const issue = report(e, 'sync');
       if (e instanceof SyncConflict) setConflict(e);
-      setError(errorText(e));
+      // Connectivity trouble is expected while travelling: stay calm, keep the data local and retry later.
+      if (issue && (issue.kind === 'offline' || issue.kind === 'timeout' || issue.kind === 'service')) {
+        setSyncStatus(issue.kind === 'offline' ? 'Offline. Will sync later' : 'Sync paused. Will retry');
+        return;
+      }
+      setSyncStatus('Needs attention');
+      setIssue(issue ? { ...issue, retry: () => void syncNow() } : null);
     }
   }, [reload]);
   useEffect(() => {
     let active = true;
-    setReady(false); setRecords([]); setError(''); setNotice(null);
-    reload().then(() => { if (active) setReady(true); }).catch(e => { if (active) setError(errorText(e)); });
+    setReady(false); setRecords([]); setIssue(null); setNotice(null);
+    reload().then(() => { if (active) setReady(true); }).catch(e => { if (active) setError(e, 'storage', () => void reload()); });
     return () => { active = false; };
   }, [namespace, reload]);
   useEffect(() => {
     if (!accountConfigured) return;
     supabase().auth.getSession().then(({ data, error: e }) => {
-      if (e) setError(e.message);
+      if (e) setError(e, 'auth');
       else if (data.session) setNamespace(data.session.user.id);
-    }).catch(e => setError(errorText(e)));
+    }).catch(e => setError(e, 'auth'));
     const { data } = supabase().auth.onAuthStateChange((_event, session) => {
       setNamespace(session?.user.id ?? 'guest');
       if (!session) setSyncStatus('On this device');
@@ -70,7 +81,7 @@ function useModel() {
   }, [ready, namespace, syncNow]);
   useEffect(() => {
     const reconcile = () => {
-      if (travelNative) travelNative.entitled().then(setPro).catch(e => setError(errorText(e)));
+      if (travelNative) travelNative.entitled().then(setPro).catch(e => report(e, 'purchase'));
     };
     reconcile();
     const purchaseListener = travelNative?.addListener('entitlementChanged', event => setPro(event.active));
@@ -97,7 +108,8 @@ function useModel() {
     const next = await patchPreferences(target, patch);
     if (target === namespaceRef.current) setPreferences(next);
   }, []);
-  return { namespace, records, preferences, ready: ready && loadedNamespace === namespace, error, setError, busy, pro, setPro, syncStatus, conflict,
+  useEffect(() => subscribeIssues((issue, fatal) => { if (!fatal) setIssue(issue); }), []);
+  return { namespace, records, preferences, ready: ready && loadedNamespace === namespace, error, setError, clearError, busy, pro, setPro, syncStatus, conflict,
     notice, setNotice, attempt, reload, save, updatePreferences, syncNow };
 }
 const Context = createContext<ReturnType<typeof useModel> | null>(null);

@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import { z } from 'zod';
 import { prefsSchema, recordSchema, type Preferences, type RecordData } from '../domain';
 import { readPrefix, writeAtomic } from './storage';
+import { UserError } from '../errors';
 
 export const operationSchema = z.object({
   id: z.string().uuid(), record: recordSchema, expected: z.number().int().nonnegative(),
@@ -39,7 +40,7 @@ export async function patchPreferences(namespace: string, patch: Partial<Prefere
 export async function saveRecord(namespace: string, record: RecordData) {
   return exclusive(async () => {
     const existing = (await loadRecords(namespace)).find(r => r.id === record.id);
-    if (existing && existing.revision !== record.revision) throw new Error('This entry changed. Close and reopen it before editing.');
+    if (existing && existing.revision !== record.revision) throw new UserError('This entry changed. Close and reopen it before editing.');
     const next = recordSchema.parse({ ...record, revision: (existing?.revision ?? 0) + 1 });
     const writes = [{ key: `${namespace}/record/${next.id}`, value: JSON.stringify(next) }];
     if (namespace !== 'guest') {

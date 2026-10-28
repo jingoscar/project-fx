@@ -45,3 +45,6 @@ coverage/
 
 # generated native folders
 /android
+
+# CanvasKit for Skia on web; copied from node_modules by setup-skia-web
+/public/canvaskit.wasm

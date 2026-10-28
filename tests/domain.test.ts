@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { convert, csv, dateSchema, digits, money, parseAmount, parseLink, rateAge, total, tripDays, type Expense, type Rate, type Trip } from '../src/domain';
+import { convert, csv, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
 
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.009', date: '2026-10-12', fetchedAt: '2026-10-12T00:00:00.000Z', provider: 'Frankfurter' };
-const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1 };
+const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [] };
 export const expense: Expense = { kind: 'expense', id: '22222222-2222-4222-8222-222222222222', tripId: trip.id, revision: 1, deleted: false,
   amount: '2400', currency: 'JPY', homeAmount: '2160', rate, fee: '0', actual: false, category: 'Food', name: '=HYPERLINK("bad")', note: 'a,"b"\nc', date: '2026-10-12', occurredAt: '2026-10-12T00:00:00.000Z', timezone: 'Asia/Tokyo' };
 describe('money contract', () => {
@@ -50,5 +50,74 @@ describe('money contract', () => {
     expect(parseLink('https://example.com/convert')).toBeNull();
     expect(parseLink(`pocketfx://convert?trip=${trip.id}&source=JPY`)).toEqual({ trip: trip.id, source: 'JPY' });
     expect(parseLink('pocketfx://convert?source=BAD&trip=bad')).toEqual({ trip: null, source: null });
+  });
+});
+describe('passport', () => {
+  it('reads trips saved before countries and currencies existed', () => {
+    const { currencies, countries, ...legacy } = trip;
+    const parsed = tripSchema.parse(legacy);
+    expect(parsed.currencies).toEqual([]);
+    expect(tripCurrencies(parsed)).toEqual(['JPY']);
+    expect(tripCountries(parsed)).toEqual(['jp']);
+    expect(tripCountries({ ...parsed, source: 'EUR' })).toEqual([]);
+    expect(tripCountries({ ...parsed, source: 'USD' })).toEqual([]);
+    expect(tripCountries({ ...parsed, source: 'EUR', countries: ['fr', 'it'] })).toEqual(['fr', 'it']);
+    expect(() => tripSchema.parse({ ...trip, countries: ['zz'] })).toThrow();
+  });
+  it('keeps the primary currency first without duplicates', () => {
+    expect(tripCurrencies({ ...trip, source: 'EUR', currencies: ['EUR', 'CHF', 'EUR'] })).toEqual(['EUR', 'CHF']);
+  });
+  it('classifies trips by stage', () => {
+    expect(tripStage(trip, '2026-10-01')).toBe('planned');
+    expect(tripStage(trip, '2026-10-05')).toBe('active');
+    expect(tripStage({ ...trip, completed: true }, '2026-10-01')).toBe('visited');
+  });
+  it('computes ICAO 9303 check digits', () => {
+    expect(mrzCheck('L898902C3')).toBe('6');
+    expect(mrzCheck('740812')).toBe('2');
+    expect(mrzCheck('120415')).toBe('9');
+    expect(mrzCheck('ZE184226B<<<<<')).toBe('1');
+    expect(mrzCheck('L898902C36' + '7408122' + '1204159' + 'ZE184226B<<<<<1')).toBe('0');
+  });
+  it('builds two 44-character MRZ lines', () => {
+    const lines = mrz({ nation: 'SGP', document: 'PFX012003', issued: '2026-10-05', expires: '2026-10-12', personal: '12C3T40D' });
+    expect(lines.map(l => l.length)).toEqual([44, 44]);
+    expect(lines[0]).toBe('P<SGPPOCKETFX<<TRAVELLER' + '<'.repeat(20));
+    expect(lines[1]).toMatch(/^[A-Z0-9<]{44}$/);
+    expect(lines[1].slice(0, 10)).toBe(`PFX012003${mrzCheck('PFX012003')}`);
+    expect(lines[1].slice(13, 20)).toBe(`261005${mrzCheck('261005')}`);
+  });
+});
+describe('date inputs', () => {
+  it('maps stored calendar dates to local-midnight picker values and back without drift', async () => {
+    const { dateFromISO, localDate } = await import('../src/domain');
+    for (const day of ['2026-01-01', '2026-03-29', '2026-10-25', '2024-02-29', '2026-12-31']) expect(localDate(dateFromISO(day))).toBe(day);
+    const fallback = new Date(2026, 4, 9, 23, 59);
+    expect(localDate(dateFromISO('2026-02-30', fallback))).toBe('2026-05-09');
+    expect(localDate(dateFromISO('', fallback))).toBe('2026-05-09');
+  });
+  it('keeps trips valid when the start moves past the end', async () => {
+    const { adjustTripRange } = await import('../src/domain');
+    expect(adjustTripRange('2026-10-20', '2026-10-12')).toEqual({ start: '2026-10-20', end: '2026-10-20' });
+    expect(adjustTripRange('2026-10-01', '2026-10-12')).toEqual({ start: '2026-10-01', end: '2026-10-12' });
+  });
+  it('clamps picked dates to their bounds', async () => {
+    const { clampDate } = await import('../src/domain');
+    expect(clampDate('2026-10-30', undefined, '2026-10-28')).toBe('2026-10-28');
+    expect(clampDate('2026-10-01', '2026-10-05')).toBe('2026-10-05');
+    expect(clampDate('2026-10-10', '2026-10-05', '2026-10-28')).toBe('2026-10-10');
+  });
+  it('flags expenses outside the trip window, inclusive of both ends', async () => {
+    const { outsideTrip } = await import('../src/domain');
+    const window = { start: '2026-10-05', end: '2026-10-12' };
+    expect(outsideTrip('2026-10-05', window)).toBe(false);
+    expect(outsideTrip('2026-10-12', window)).toBe(false);
+    expect(outsideTrip('2026-10-04', window)).toBe(true);
+    expect(outsideTrip('2026-10-13', window)).toBe(true);
+  });
+  it('formats days for display and leaves invalid input untouched', async () => {
+    const { formatDay } = await import('../src/domain');
+    expect(formatDay('2026-10-05', 'en-GB')).toBe('5 Oct 2026');
+    expect(formatDay('bad')).toBe('bad');
   });
 });
