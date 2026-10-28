@@ -1,5 +1,7 @@
 import Decimal from 'decimal.js';
 import { z } from 'zod';
+import { countries, countryCodes, type CountryCode } from './data/world';
+import { UserError } from './errors';
 
 Decimal.set({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
 export const currencyCodes = ['SGD', 'JPY', 'USD', 'EUR', 'GBP', 'AUD', 'THB', 'MYR', 'IDR', 'KRW', 'TWD', 'HKD', 'CNY', 'VND', 'CAD', 'CHF', 'NZD', 'INR', 'PHP', 'AED', 'SAR', 'KWD', 'BHD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'MXN', 'BRL', 'ZAR'] as const;
@@ -17,6 +19,7 @@ export const currencyNames: Record<Currency, string> = {
 };
 export const categories = ['Food', 'Transport', 'Stay', 'Experiences', 'Shopping', 'Other'] as const;
 export const categorySchema = z.enum(categories);
+export const countrySchema = z.enum(countryCodes);
 export const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
   const time = new Date(`${value}T12:00:00Z`);
   return Number.isFinite(time.getTime()) && time.toISOString().slice(0, 10) === value;
@@ -33,6 +36,8 @@ export const tripSchema = z.object({
   ...common, kind: z.literal('trip'), name: z.string().trim().min(1).max(80),
   home: currencySchema, source: currencySchema, start: dateSchema, end: dateSchema,
   budget: minorSchema.nullable(), completed: z.boolean(),
+  currencies: z.array(currencySchema).max(currencyCodes.length).default([]),
+  countries: z.array(countrySchema).max(60).default([]),
 }).refine(t => t.end >= t.start, 'End date must be on or after the start date.');
 export type Trip = z.infer<typeof tripSchema>;
 export const expenseSchema = z.object({
@@ -51,11 +56,34 @@ export const prefsSchema = z.object({
   fee: z.string().default('0'), hideSpend: z.boolean().default(true),
   favorites: z.array(currencySchema).default(['SGD', 'JPY', 'USD', 'EUR']),
   lastCategory: categorySchema.default('Other'),
+  stamped: z.array(z.string()).default([]),
 });
 export type Preferences = z.infer<typeof prefsSchema>;
 
 export function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+// Calendar dates are stored as YYYY-MM-DD and shown in pickers as local midnight, so no timezone can shift the day.
+export function dateFromISO(value: string, fallback = new Date()) {
+  if (!dateSchema.safeParse(value).success) return new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+  const [y, m, d] = value.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+export function clampDate(value: string, min?: string, max?: string) {
+  if (min && value < min) return min;
+  if (max && value > max) return max;
+  return value;
+}
+// Moving the start past the end drags the end along, keeping the trip valid instead of raising an error.
+export function adjustTripRange(start: string, end: string) {
+  return { start, end: end < start ? start : end };
+}
+export function outsideTrip(date: string, trip: Pick<Trip, 'start' | 'end'>) {
+  return date < trip.start || date > trip.end;
+}
+export function formatDay(value: string, locale?: string) {
+  if (!dateSchema.safeParse(value).success) return value;
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }).format(dateFromISO(value));
 }
 export function digits(currency: Currency) {
   if (currency === 'JPY' || currency === 'KRW' || currency === 'VND') return 0;
@@ -66,14 +94,14 @@ export function separator(locale?: string) {
   // Hermes does not expose formatToParts on every supported iOS runtime.
   const formatted = new Intl.NumberFormat(locale, { useGrouping: false }).format(1.1);
   const decimal = formatted.match(/[.,\u066b]/)?.[0];
-  if (!decimal) throw new Error('The device locale has an unsupported decimal separator.');
+  if (!decimal) throw new UserError('This device\u2019s number format isn\u2019t supported yet.');
   return decimal;
 }
 export function parseAmount(input: string, currency: Currency, locale?: string) {
   const normalized = input.trim().replace(separator(locale), '.');
   const precision = digits(currency);
   if (!new RegExp(`^\\d{1,12}${precision ? `(\\.\\d{1,${precision}})?` : ''}$`).test(normalized)) {
-    throw new Error(`Enter an amount with at most 12 digits and ${precision} decimal places. Do not paste grouping separators.`);
+    throw new UserError(`Enter an amount with at most 12 digits and ${precision} decimal places. Do not paste grouping separators.`);
   }
   return new Decimal(normalized).mul(new Decimal(10).pow(precision)).toFixed(0);
 }
@@ -88,10 +116,10 @@ export function money(minor: string, currency: Currency) {
 }
 export function convert(minor: string, currency: Currency, home: Currency, rate: Rate | null, fee: string) {
   if (currency === home) return minor;
-  if (!rate || rate.source !== currency || rate.home !== home) throw new Error('A rate for this currency pair is required.');
+  if (!rate || rate.source !== currency || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
   rateSchema.parse(rate);
   const markup = new Decimal(fee);
-  if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new Error('Fee must be between 0 and 25 percent.');
+  if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new UserError('Fee must be between 0 and 25 percent.');
   return new Decimal(major(minor, currency)).mul(rate.value).mul(markup.div(100).add(1))
     .mul(new Decimal(10).pow(digits(home))).toDecimalPlaces(0).toFixed(0);
 }
@@ -105,6 +133,54 @@ export function rateAge(rate: Rate, today = localDate()) {
 export function tripDays(trip: Trip, today = localDate()) {
   const end = trip.completed ? trip.end : [trip.end, today].sort()[0];
   return Math.max(1, Math.floor((Date.parse(end) - Date.parse(trip.start)) / 86400000) + 1);
+}
+export function tripCurrencies(trip: Trip): Currency[] {
+  return [...new Set([trip.source, ...trip.currencies])];
+}
+export function countryCurrencies(code: CountryCode): Currency[] {
+  return countries[code].currencies.flatMap(c => {
+    const parsed = currencySchema.safeParse(c);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+const soleCountry = new Map(currencyCodes.map(currency => {
+  const users = countryCodes.filter(code => countries[code].currencies[0] === currency);
+  return [currency, users.length === 1 ? users[0] : null];
+}));
+export function tripCountries(trip: Trip): CountryCode[] {
+  if (trip.countries.length) return trip.countries;
+  const sole = soleCountry.get(trip.source);
+  return sole ? [sole] : [];
+}
+export type TripStage = 'visited' | 'active' | 'planned';
+export function tripStage(trip: Trip, today = localDate()): TripStage {
+  return trip.completed ? 'visited' : trip.start > today ? 'planned' : 'active';
+}
+function mrzValue(char: string) {
+  if (char === '<') return 0;
+  return /\d/.test(char) ? Number(char) : char.charCodeAt(0) - 55;
+}
+export function mrzCheck(field: string) {
+  return String([...field].reduce((sum, char, i) => sum + mrzValue(char) * [7, 3, 1][i % 3], 0) % 10);
+}
+function mrzField(text: string, length: number) {
+  return text.toUpperCase().replace(/[^A-Z0-9]+/g, '<').slice(0, length).padEnd(length, '<');
+}
+export function mrz({ nation, document, issued, expires, personal }: { nation: string; document: string; issued: string; expires: string; personal: string }) {
+  const yymmdd = (date: string) => date.slice(2).replaceAll('-', '');
+  const doc = mrzField(document, 9);
+  const born = yymmdd(issued);
+  const until = yymmdd(expires);
+  const extra = mrzField(personal, 14);
+  const docPart = doc + mrzCheck(doc);
+  const bornPart = born + mrzCheck(born);
+  const untilPart = until + mrzCheck(until);
+  const extraPart = extra + mrzCheck(extra);
+  const nationCode = mrzField(nation, 3);
+  return [
+    `P<${nationCode}POCKETFX<<TRAVELLER`.padEnd(44, '<'),
+    `${docPart}${nationCode}${bornPart}<${untilPart}${extraPart}${mrzCheck(docPart + bornPart + untilPart + extraPart)}`,
+  ];
 }
 export function csv(trip: Trip, expenses: Expense[]) {
   const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;

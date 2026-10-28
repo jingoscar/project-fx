@@ -23,6 +23,8 @@
 	</dict>
 	<key>PocketFXAppGroup</key>
 	<string>group.com.pocketfx.app</string>
+	<key>RCTNewArchEnabled</key>
+	<true/>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Poppins-Medium.ttf</string>

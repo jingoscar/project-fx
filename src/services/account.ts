@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { recordSchema } from '../domain';
 import { exclusive, operationSchema } from '../data/repository';
 import { readPrefix, writeAtomic, type Write } from '../data/storage';
+import { UserError } from '../errors';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -14,7 +15,7 @@ const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 export const accountConfigured = Boolean(url && key && Platform.OS === 'ios');
 let client: SupabaseClient | undefined;
 export function supabase() {
-  if (!accountConfigured) throw new Error('Apple sync requires an iOS build and the Supabase configuration described in README.');
+  if (!accountConfigured) throw new UserError('Sync isn\u2019t available in this build of PocketFX.');
   if (!client) client = createClient(url!, key!, { auth: {
     storage: {
       getItem: k => SecureStore.getItemAsync(k),
@@ -28,15 +29,15 @@ export async function signIn() {
   const nonce = Crypto.randomUUID();
   const credential = await Apple.signInAsync({ requestedScopes: [Apple.AppleAuthenticationScope.EMAIL],
     nonce: await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nonce) });
-  if (!credential.identityToken) throw new Error('Apple did not provide an identity token.');
+  if (!credential.identityToken) throw new UserError('Apple didn\u2019t share a sign-in token. Please try again.');
   const { data, error } = await supabase().auth.signInWithIdToken({ provider: 'apple', token: credential.identityToken, nonce });
   if (error) throw error;
-  if (!data.user) throw new Error('Sign-in did not return an account.');
+  if (!data.user) throw new UserError('Sign-in didn\u2019t finish. Please try again.');
   return data.user.id;
 }
 export async function deleteAccount() {
   const credential = await Apple.signInAsync({ requestedScopes: [] });
-  if (!credential.authorizationCode || !credential.identityToken) throw new Error('Reauthenticate with Apple to delete the account.');
+  if (!credential.authorizationCode || !credential.identityToken) throw new UserError('Confirm with Apple again to delete your account.');
   const { error } = await supabase().functions.invoke('delete-account', {
     body: { code: credential.authorizationCode, identityToken: credential.identityToken },
   });
@@ -50,6 +51,7 @@ const feedSchema = z.object({
 export class SyncConflict extends Error {
   constructor(public operationKey: string, public local: z.infer<typeof recordSchema>, public remote: z.infer<typeof recordSchema>) {
     super('This record changed on another device. Resolve the conflict in Settings before syncing.');
+    this.name = 'SyncConflict';
   }
 }
 export async function sync(namespace: string) {
@@ -57,7 +59,7 @@ export async function sync(namespace: string) {
   await exclusive(async () => {
     const { data: user, error: userError } = await supabase().auth.getUser();
     if (userError) throw userError;
-    if (user.user?.id !== namespace) throw new Error('Account changed. Sign in again before syncing.');
+    if (user.user?.id !== namespace) throw new UserError('Your account changed. Sign in again to sync.');
     const pending = await readPrefix(`${namespace}/outbox/`);
     for (const row of pending) {
       const op = operationSchema.parse(JSON.parse(row.value!));

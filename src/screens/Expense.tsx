@@ -1,16 +1,19 @@
 import React, { useRef, useState } from 'react';
-import { Switch, View } from 'react-native';
+import { View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { randomUUID } from 'expo-crypto';
-import { categories, convert, dateSchema, expenseSchema, localDate, major, money, parseAmount, rateAge, rateSchema, separator, type Expense, type Trip } from '../domain';
+import { categories, convert, dateSchema, expenseSchema, formatDay, localDate, outsideTrip, major, money, parseAmount, rateAge, rateSchema, separator, type Expense, type Trip } from '../domain';
 import { useRate } from '../hooks';
 import { useModelContext } from '../model';
+import { inputMessage } from '../errors';
 import { navigation, type Routes } from '../navigation';
-import { Button, Card, Chip, Field, Label, Page, T, Title, s } from '../ui';
+import { Button, Card, Chip, Field, Hero, Icon, Label, Page, T, Title, Toggle, categorySymbols, useTheme } from '../ui';
 import { CurrencyPicker } from '../components/CurrencyPicker';
+import { DateField } from '../components/DateField';
 
 export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps<Routes, 'ExpenseEdit'>) {
   const model = useModelContext();
+  const { c, s } = useTheme();
   const original = model.records.find((r): r is Expense => r.kind === 'expense' && r.id === route.params.id);
   const trip = model.records.find((r): r is Trip => r.kind === 'trip' && !r.deleted && r.id === (original?.tripId ?? model.preferences.activeTrip));
   const [id] = useState(original?.id ?? randomUUID());
@@ -44,27 +47,33 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     if (actual) savedHome = parseAmount(actual, home);
     if (minor === '0') error = 'Enter an amount greater than zero.';
     if (!validDate.success || date > localDate()) error = 'Use a valid expense date, no later than today.';
-  } catch (e) { error = e instanceof Error ? e.message : 'Invalid expense.'; }
+  } catch (e) { error = inputMessage(e, 'Check the amount, rate and date, then try again.'); }
   if (!trip) return <Page><Title>Choose a trip first.</Title><T>Your expense draft stays here while you create a trip.</T>
-    <Button title="Create a trip" onPress={() => navigation.navigate('TripEdit', {})} />
+    <Button title="Create a trip" icon="plus" onPress={() => navigation.navigate('TripEdit', {})} />
     <T style={s.muted}>Or cancel and select an existing trip from Journal.</T></Page>;
   const stale = !!rate && rateAge(rate, date) > 7 && rate.provider !== 'Manual';
-  return <Page><Title>{original ? 'Edit expense.' : 'Save expense.'}</Title><Label>{trip.name}</Label>
+  return <Page><Title>{original ? 'Edit expense.' : 'Save expense.'}</Title>
+    <View style={[s.row, { justifyContent: 'flex-start', gap: 6 }]}><Icon name="suitcase.fill" size={13} color={c.muted} /><Label>{trip.name}</Label></View>
     <CurrencyPicker label="Purchase currency" value={currency} onChange={setCurrency} />
     <Field label="Original amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-    <Card style={s.dark}><T style={[s.amount, s.white]}>{savedHome === null ? 'Unconverted' : money(savedHome, home)}</T>
+    <Hero tone="blue" style={{ gap: 4 }}><T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, s.white]}>{savedHome === null ? 'Unconverted' : money(savedHome, home)}</T>
       <T style={[s.small, s.white]}>{actual ? 'Known actual home charge' : `Saved estimate / ${fee}% fee`}</T>
-      <T style={[s.small, s.white]}>{rate ? `${rate.provider}: ${rate.date} / ${rate.value}` : message}</T></Card>
-    <View style={s.wrap}>{categories.map(c => <Chip key={c} title={c} selected={c === category} onPress={() => setCategory(c)} />)}</View>
-    <Field label="Name or merchant (optional)" value={name} onChangeText={setName} maxLength={80} />
-    <Field label="Note (optional)" value={note} onChangeText={setNote} maxLength={500} multiline />
-    <Field label="Expense date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
-    <Field label={`Manual rate: ${home} per 1 ${currency} (optional)`} value={manual} onChangeText={setManual} keyboardType="decimal-pad" />
-    <Field label={`Known actual ${home} charge (optional)`} value={actual} onChangeText={setActual} keyboardType="decimal-pad" />
-    {savedHome === null && <View style={s.row}><T style={{ flex: 1 }}>Save without conversion. Exclude from home total until a rate is added.</T><Switch accessibilityLabel="Save unconverted" value={allowUnconverted} onValueChange={setAllowUnconverted} /></View>}
-    {stale && <View style={s.row}><T style={{ flex: 1 }}>This rate is over 7 days old. Use it for this expense?</T><Switch accessibilityLabel="Acknowledge old rate" value={ackOld} onValueChange={setAckOld} /></View>}
-    {error ? <T accessibilityRole="alert">{error}</T> : null}
-    <Button title={original ? 'Save changes' : 'Confirm expense'} loading={model.busy}
+      <T style={[s.small, { color: 'rgba(255,255,255,0.8)' }]}>{rate ? `${rate.provider}: ${rate.date} / ${rate.value}` : message}</T></Hero>
+    <View style={s.wrap}>{categories.map(cat => <Chip key={cat} title={cat} icon={categorySymbols[cat]} selected={cat === category} onPress={() => setCategory(cat)} />)}</View>
+    <Card>
+      <Field label="Name or merchant (optional)" value={name} onChangeText={setName} maxLength={80} />
+      <Field label="Note (optional)" value={note} onChangeText={setNote} maxLength={500} multiline />
+      <DateField label="Date" testID="expense-date" value={date} maximumDate={localDate()} onChange={setDate} />
+      {validDate.success && outsideTrip(date, trip) && <T style={s.muted}>Outside {trip.name} ({formatDay(trip.start)} to {formatDay(trip.end)}). It will still count toward this trip.</T>}
+    </Card>
+    <Card>
+      <Field label={`Manual rate: ${home} per 1 ${currency} (optional)`} value={manual} onChangeText={setManual} keyboardType="decimal-pad" />
+      <Field label={`Known actual ${home} charge (optional)`} value={actual} onChangeText={setActual} keyboardType="decimal-pad" />
+    </Card>
+    {savedHome === null && <Card style={s.row}><T style={{ flex: 1 }}>Save without conversion. Exclude from home total until a rate is added.</T><Toggle accessibilityLabel="Save unconverted" value={allowUnconverted} onValueChange={setAllowUnconverted} /></Card>}
+    {stale && <Card style={s.row}><T style={{ flex: 1 }}>This rate is over 7 days old. Use it for this expense?</T><Toggle accessibilityLabel="Acknowledge old rate" value={ackOld} onValueChange={setAckOld} /></Card>}
+    {error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{error}</T> : null}
+    <Button title={original ? 'Save changes' : 'Confirm expense'} icon="checkmark" loading={model.busy}
       disabled={!!error || savedHome === null && !allowUnconverted || stale && !ackOld}
       onPress={() => {
         if (saving.current) return;
@@ -81,10 +90,10 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
           } finally { saving.current = false; }
         });
       }} />
-    {original && <Button secondary title="Delete expense" onPress={() => setDeleting(true)} />}
-    {deleting && original && <Card><T>Delete this recorded expense? Totals will update.</T><Button title="Confirm deletion" loading={model.busy} onPress={() => void model.attempt(async () => {
+    {original && <Button secondary destructive icon="trash" title="Delete expense" onPress={() => setDeleting(true)} />}
+    {deleting && original && <Card><T>Delete this recorded expense? Totals will update.</T><Button destructive title="Confirm deletion" loading={model.busy} onPress={() => void model.attempt(async () => {
       await model.save({ ...original, deleted: true }); nav.goBack(); await model.syncNow();
     })} /><Button secondary title="Keep expense" onPress={() => setDeleting(false)} /></Card>}
-    {model.error ? <T accessibilityRole="alert">{model.error}</T> : null}
+    {model.error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{model.error.message}</T> : null}
   </Page>;
 }

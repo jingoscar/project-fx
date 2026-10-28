@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import type { Currency, Rate } from './domain';
 import { cachedRate, fetchRate } from './services/rates';
-import { errorText } from './model';
+import { report } from './errors';
 
 export function useRate(source: Currency, home: Currency, date?: string) {
   const [rate, setRate] = useState<Rate | null>(null);
@@ -24,9 +24,13 @@ export function useRate(source: Currency, home: Currency, date?: string) {
         const fresh = await fetchRate(source, home, date);
         if (active) { setRate(fresh); setMessage('Daily reference. Not a live card quote.'); }
       } catch (e) {
-        if (active) setMessage(`${cache ? 'Using saved rate. ' : 'No rate. '}${errorText(e)}`);
+        const issue = report(e, 'rates');
+        if (active && issue) setMessage(cache ? `${issue.title}. Using your saved rate from ${cache.date}.` : `${issue.title}. Enter a rate by hand to keep going.`);
       }
-    })().catch(e => { if (active) setMessage(errorText(e)); });
+    })().catch(e => {
+      const issue = report(e, 'storage');
+      if (active) setMessage(issue ? `${issue.title}. ${issue.message}` : 'Rates are unavailable.');
+    });
     return () => { active = false; };
   }, [source, home, date, revision]);
   useEffect(() => {

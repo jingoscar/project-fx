@@ -63,7 +63,7 @@ final class PocketFXUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Expense saved on this device."].waitForExistence(timeout: 8))
     app.terminate()
     app.launch()
-    let trip = app.descendants(matching: .any).matching(identifier: "tab-Trip").firstMatch
+    let trip = app.tabBars.buttons["Trip"]
     XCTAssertTrue(trip.waitForExistence(timeout: 20), app.debugDescription)
     trip.tap()
     let entry = app.buttons["Edit \(purchaseName)"].firstMatch
