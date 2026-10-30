@@ -38,6 +38,9 @@ export const tripSchema = z.object({
   budget: minorSchema.nullable(), completed: z.boolean(),
   currencies: z.array(currencySchema).max(currencyCodes.length).default([]),
   countries: z.array(countrySchema).max(60).default([]),
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+  // Pro: optional per-category budgets in the trip's home currency (minor units).
+  budgets: z.partialRecord(categorySchema, minorSchema).default({}),
 }).refine(t => t.end >= t.start, 'End date must be on or after the start date.');
 export type Trip = z.infer<typeof tripSchema>;
 export const expenseSchema = z.object({
@@ -123,6 +126,16 @@ export function convert(minor: string, currency: Currency, home: Currency, rate:
   return new Decimal(major(minor, currency)).mul(rate.value).mul(markup.div(100).add(1))
     .mul(new Decimal(10).pow(digits(home))).toDecimalPlaces(0).toFixed(0);
 }
+// The reverse question (what does this much home money buy abroad?) answered with the same foreign-to-home rate and fee.
+export function convertBack(minor: string, home: Currency, foreign: Currency, rate: Rate | null, fee: string) {
+  if (home === foreign) return minor;
+  if (!rate || rate.source !== foreign || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
+  rateSchema.parse(rate);
+  const markup = new Decimal(fee);
+  if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new UserError('Fee must be between 0 and 25 percent.');
+  return new Decimal(major(minor, home)).div(rate.value).div(markup.div(100).add(1))
+    .mul(new Decimal(10).pow(digits(foreign))).toDecimalPlaces(0).toFixed(0);
+}
 export function total(expenses: Expense[]) {
   return expenses.filter(e => !e.deleted && e.homeAmount !== null)
     .reduce((sum, e) => sum.add(e.homeAmount!), new Decimal(0)).toFixed(0);
@@ -133,6 +146,9 @@ export function rateAge(rate: Rate, today = localDate()) {
 export function tripDays(trip: Trip, today = localDate()) {
   const end = trip.completed ? trip.end : [trip.end, today].sort()[0];
   return Math.max(1, Math.floor((Date.parse(end) - Date.parse(trip.start)) / 86400000) + 1);
+}
+export function finishDate(trip: Trip, today = localDate()) {
+  return trip.end < today ? trip.end : today < trip.start ? trip.start : today;
 }
 export function tripCurrencies(trip: Trip): Currency[] {
   return [...new Set([trip.source, ...trip.currencies])];
@@ -147,14 +163,49 @@ const soleCountry = new Map(currencyCodes.map(currency => {
   const users = countryCodes.filter(code => countries[code].currencies[0] === currency);
   return [currency, users.length === 1 ? users[0] : null];
 }));
+export function currencyCountry(currency: Currency) {
+  return soleCountry.get(currency) ?? null;
+}
+export const currencyFlags: Record<Currency, CountryCode | 'eu'> = {
+  SGD: 'sg', JPY: 'jp', USD: 'us', EUR: 'eu', GBP: 'gb', AUD: 'au', THB: 'th', MYR: 'my', IDR: 'id', KRW: 'kr', TWD: 'tw',
+  HKD: 'hk', CNY: 'cn', VND: 'vn', CAD: 'ca', CHF: 'ch', NZD: 'nz', INR: 'in', PHP: 'ph', AED: 'ae', SAR: 'sa', KWD: 'kw',
+  BHD: 'bh', SEK: 'se', NOK: 'no', DKK: 'dk', PLN: 'pl', CZK: 'cz', HUF: 'hu', TRY: 'tr', MXN: 'mx', BRL: 'br', ZAR: 'za',
+};
 export function tripCountries(trip: Trip): CountryCode[] {
   if (trip.countries.length) return trip.countries;
-  const sole = soleCountry.get(trip.source);
+  const sole = currencyCountry(trip.source);
   return sole ? [sole] : [];
 }
 export type TripStage = 'visited' | 'active' | 'planned';
 export function tripStage(trip: Trip, today = localDate()): TripStage {
   return trip.completed ? 'visited' : trip.start > today ? 'planned' : 'active';
+}
+// Free covers three trips in total. Only creating a new trip is gated: existing trips are never locked.
+export const freeTripLimit = 3;
+export function tripCount(records: RecordData[]) {
+  return records.filter(r => r.kind === 'trip' && !r.deleted).length;
+}
+export function canCreateTrip(records: RecordData[], pro: boolean) {
+  return pro || tripCount(records) < freeTripLimit;
+}
+const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000);
+export type PaceStatus = 'upcoming' | 'steady' | 'fast' | 'over';
+export type Pace = { remaining: string; daysLeft: number; daily: string | null; expected: string; status: PaceStatus };
+// Budget pacing: how much is left per day (today included) and whether spending runs ahead of an even daily plan.
+export function pace(trip: Trip, spent: string, today = localDate()): Pace | null {
+  if (trip.budget === null) return null;
+  const length = dayDiff(trip.start, trip.end) + 1;
+  const elapsed = trip.completed ? length : Math.min(length, Math.max(0, dayDiff(trip.start, today) + 1));
+  const daysLeft = trip.completed ? 0 : today < trip.start ? length : Math.max(0, dayDiff(today, trip.end) + 1);
+  const budget = new Decimal(trip.budget);
+  const remaining = budget.sub(spent);
+  const expected = budget.mul(elapsed).div(length).toDecimalPlaces(0, Decimal.ROUND_DOWN);
+  const status: PaceStatus = remaining.lt(0) ? 'over' : elapsed === 0 ? 'upcoming' : new Decimal(spent).gt(expected) ? 'fast' : 'steady';
+  const daily = daysLeft > 0 ? Decimal.max(0, remaining).div(daysLeft).toDecimalPlaces(0, Decimal.ROUND_DOWN).toFixed(0) : null;
+  return { remaining: remaining.toFixed(0), daysLeft, daily, expected: expected.toFixed(0), status };
+}
+export function categoryTotals(expenses: Expense[]) {
+  return categories.map(category => ({ category, spent: total(expenses.filter(e => e.category === category)) }));
 }
 function mrzValue(char: string) {
   if (char === '<') return 0;
@@ -190,10 +241,10 @@ export function csv(trip: Trip, expenses: Expense[]) {
       e.homeAmount === null ? '' : major(e.homeAmount, trip.home), e.rate?.value ?? '', e.rate?.date ?? '', e.fee, String(e.actual), e.note]),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
-export function parseLink(url: string): { trip: string | null; source: Currency | null } | null {
+export function parseLink(url: string): { screen: 'convert' | 'trip'; trip: string | null; source: Currency | null } | null {
   const parsed = new URL(url);
-  if (parsed.protocol !== 'pocketfx:' || parsed.hostname !== 'convert') return null;
+  if (parsed.protocol !== 'pocketfx:' || (parsed.hostname !== 'convert' && parsed.hostname !== 'trip')) return null;
   const trip = z.string().uuid().safeParse(parsed.searchParams.get('trip'));
   const source = currencySchema.safeParse(parsed.searchParams.get('source'));
-  return { trip: trip.success ? trip.data : null, source: source.success ? source.data : null };
+  return { screen: parsed.hostname, trip: trip.success ? trip.data : null, source: source.success ? source.data : null };
 }

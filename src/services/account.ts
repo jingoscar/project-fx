@@ -41,7 +41,11 @@ export async function deleteAccount() {
   const { error } = await supabase().functions.invoke('delete-account', {
     body: { code: credential.authorizationCode, identityToken: credential.identityToken },
   });
-  if (error) throw error;
+  if (error) {
+    const status = (error as { context?: { status?: number } }).context?.status;
+    if (status === 503) throw new UserError('Account deletion isn\u2019t switched on yet. Nothing was deleted. Contact support to remove your data.');
+    throw error;
+  }
   await supabase().auth.signOut({ scope: 'local' });
 }
 const feedSchema = z.object({

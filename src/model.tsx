@@ -1,12 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { prefsSchema, type Preferences, type RecordData } from './domain';
+import { canCreateTrip, prefsSchema, type Preferences, type RecordData } from './domain';
 import { loadPreferences, loadRecords, patchPreferences, saveRecord } from './data/repository';
 import { accountConfigured, supabase, sync, SyncConflict } from './services/account';
 import { travelNative } from '../modules/travel-native';
 import { report, subscribeIssues, type ErrorContext, type Issue } from './errors';
 
 export type ActiveIssue = Issue & { retry?: () => void };
+// Development builds only: EXPO_PUBLIC_DEV_PRO=1 unlocks Pro for testing. Release builds (__DEV__ false) ignore it.
+export const devPro = __DEV__ && process.env.EXPO_PUBLIC_DEV_PRO === '1';
 function useModel() {
   const [namespace, setNamespace] = useState('guest');
   const [records, setRecords] = useState<RecordData[]>([]);
@@ -109,7 +111,9 @@ function useModel() {
     if (target === namespaceRef.current) setPreferences(next);
   }, []);
   useEffect(() => subscribeIssues((issue, fatal) => { if (!fatal) setIssue(issue); }), []);
-  return { namespace, records, preferences, ready: ready && loadedNamespace === namespace, error, setError, clearError, busy, pro, setPro, syncStatus, conflict,
+  const entitled = pro || devPro;
+  return { namespace, records, preferences, ready: ready && loadedNamespace === namespace, error, setError, clearError, busy, pro: entitled, setPro, syncStatus, conflict,
+    canCreateTrip: canCreateTrip(records, entitled),
     notice, setNotice, attempt, reload, save, updatePreferences, syncNow };
 }
 const Context = createContext<ReturnType<typeof useModel> | null>(null);

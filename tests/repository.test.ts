@@ -9,7 +9,7 @@ vi.mock('../src/data/storage', () => ({
   writeAtomic: async (writes: { key: string; value: string | null }[]) => writes.forEach(({ key, value }) => value === null ? memory.delete(key) : memory.set(key, value)),
 }));
 import { eraseNamespace, importGuest, loadRecords, patchPreferences, saveRecord } from '../src/data/repository';
-const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', start: '2026-10-05', end: '2026-10-12', budget: null, completed: false, revision: 0, deleted: false, currencies: ['JPY'], countries: ['jp'] };
+const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', start: '2026-10-05', end: '2026-10-12', budget: null, completed: false, revision: 0, deleted: false, currencies: ['JPY'], countries: ['jp'], budgets: {} };
 beforeEach(() => memory.clear());
 describe('local ledger and durable outbox', () => {
   it('persists guest records with no cloud operation', async () => {

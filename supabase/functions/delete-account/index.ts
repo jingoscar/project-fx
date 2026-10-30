@@ -2,21 +2,34 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from 'npm:jose@6';
 
 const appleKeys = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
+// Projects expose the server key under the legacy name or the newer named-key variables.
+function serverKey() {
+  const legacy = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SECRET_KEY');
+  if (legacy) return legacy;
+  try {
+    const named = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>;
+    return named.default ?? Object.values(named)[0];
+  } catch { return undefined; }
+}
 Deno.serve(async request => {
   try {
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
     const token = request.headers.get('Authorization')?.replace(/^Bearer /, '');
     if (!token) return new Response('Unauthorized', { status: 401 });
-    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const url = Deno.env.get('SUPABASE_URL');
+    const adminKey = serverKey();
+    if (!url || !adminKey) return Response.json({ error: 'not_configured' }, { status: 503 });
+    const admin = createClient(url, adminKey, { auth: { persistSession: false, autoRefreshToken: false } });
     const { data, error } = await admin.auth.getUser(token);
     if (error || !data.user) return new Response('Unauthorized', { status: 401 });
-    const { code, identityToken } = await request.json();
-    if (typeof code !== 'string' || typeof identityToken !== 'string') return new Response('Reauthenticate with Apple', { status: 400 });
     const clientID = Deno.env.get('APPLE_CLIENT_ID');
     const keyID = Deno.env.get('APPLE_KEY_ID');
     const teamID = Deno.env.get('APPLE_TEAM_ID');
     const key = Deno.env.get('APPLE_PRIVATE_KEY');
-    if (!clientID || !keyID || !teamID || !key) throw new Error('Apple revocation is not configured.');
+    // Checked only after authentication so anonymous callers learn nothing about the configuration.
+    if (!clientID || !keyID || !teamID || !key) return Response.json({ error: 'not_configured' }, { status: 503 });
+    const { code, identityToken } = await request.json();
+    if (typeof code !== 'string' || typeof identityToken !== 'string') return new Response('Reauthenticate with Apple', { status: 400 });
     const verified = await jwtVerify(identityToken, appleKeys, { audience: clientID, issuer: 'https://appleid.apple.com' });
     const appleIdentity = data.user.identities?.find(identity => identity.provider === 'apple');
     if (!verified.payload.sub || appleIdentity?.identity_data?.sub !== verified.payload.sub) return new Response('Apple account does not match', { status: 403 });

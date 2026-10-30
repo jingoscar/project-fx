@@ -4,6 +4,8 @@ import type { EventSubscription } from 'expo-modules-core';
 export type WidgetSnapshot = {
   version: 1; source: string; home: string; quote: string; rateDate: string;
   tripId: string; spend: string | null; updatedAt: string;
+  // Added for the Pro widgets; optional so older snapshots still decode. Trip fields are null when spend is hidden.
+  pro?: boolean; trip?: string | null; tint?: string; daily?: string | null; categories?: { name: string; amount: string }[];
 };
 type TravelNative = {
   product(): Promise<{ id: string; price: string; name: string }>;

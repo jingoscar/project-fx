@@ -9,7 +9,8 @@ import { acceptRemote, accountConfigured, deleteAccount, signIn, supabase } from
 import { shareTextFile } from '../services/export';
 import { travelNative } from '../../modules/travel-native';
 import { CurrencyPicker } from '../components/CurrencyPicker';
-import { Badge, Button, Card, Group, Label, ListRow, Page, T, Title, Toggle, useTheme } from '../ui';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { Badge, Button, Card, Group, Hero, Icon, Label, ListRow, Page, Press, ProTag, T, Title, Toggle, haptic, useTheme } from '../ui';
 
 export function SettingsScreen() {
   const model = useModelContext();
@@ -21,7 +22,7 @@ export function SettingsScreen() {
   async function clearWidget() {
     if (travelNative) await travelNative.writeWidget(JSON.stringify({ version: 1, source: '', home: '', quote: 'Open PocketFX', rateDate: '', tripId: '', spend: null, updatedAt: new Date().toISOString() }));
   }
-  return <Page><Title>Settings.</Title><Card><View style={[s.row, { justifyContent: 'flex-start', gap: 12 }]}>
+  return <Page><ScreenHeader title="Settings." /><Card><View style={[s.row, { justifyContent: 'flex-start', gap: 12 }]}>
     <Badge icon={signedIn ? 'icloud.fill' : 'iphone'} /><View style={{ flex: 1 }}><Label>{signedIn ? 'Apple account connected' : 'On this device'}</Label>
     <T style={s.subtitle}>{model.syncStatus}</T></View></View><T style={s.muted}>Start without an account. Apple sign-in adds optional cross-device sync.</T>
     {!signedIn && Platform.OS === 'ios' && accountConfigured
@@ -40,8 +41,15 @@ export function SettingsScreen() {
     <T style={s.muted}>Existing trips retain their home currency and historical totals. Fee settings are in Convert &gt; Rate details.</T>
     <Label>Home Screen widget</Label>
     <Card style={[s.row, { paddingVertical: 12 }]}><Badge icon="eye.slash.fill" /><T style={{ flex: 1 }}>Hide trip spend</T><Toggle accessibilityLabel="Hide widget spending" value={model.preferences.hideSpend} onValueChange={hideSpend => void model.attempt(() => model.updatePreferences({ hideSpend }))} /></Card>
-    <T style={s.muted}>Long-press your iPhone Home Screen, choose Edit &gt; Add Widget, then PocketFX. Rates are daily references, refreshed when you open the app; iOS controls widget updates.</T>
-    <Group><ListRow icon="sparkles" title={model.pro ? 'Manage Pro / restore' : 'Discover PocketFX Pro'} onPress={() => navigation.navigate('Pro')} /></Group>
+    <T style={s.muted}>Long-press your Home Screen or Lock Screen, choose Edit &gt; Add Widget, then PocketFX. Use Edit Widget to pick a saved rate or a trip. Hiding trip spend keeps trip names but removes every amount. Lock Screen and large widgets are part of Pro. Rates are daily references; iOS decides exactly when widgets refresh.</T>
+    {model.pro ? <Group><ListRow icon="sparkles" title="Manage Pro / restore" onPress={() => navigation.navigate('Pro')} /></Group>
+      : <Press accessibilityRole="button" accessibilityLabel="Discover PocketFX Pro" onPress={() => { haptic('select'); navigation.navigate('Pro'); }}>
+        <Hero style={[s.row, { padding: 18 }]}>
+          <View style={{ flex: 1, gap: 4 }}><ProTag light /><T style={[s.heading, s.white]}>PocketFX Pro</T>
+            <T style={[s.small, { color: 'rgba(255,255,255,0.8)' }]}>Unlimited trips, your world map, pacing and more. Buy once.</T></View>
+          <Icon name="chevron.right" size={15} color="#fff" fallback={'\u203a'} />
+        </Hero>
+      </Press>}
     <Label>Your data</Label>
     <Group>
       <ListRow icon="square.and.arrow.up" title="Get a free copy of my data" onPress={() => void model.attempt(async () => {

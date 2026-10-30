@@ -5,6 +5,7 @@
   "dependencies": {
     "@react-native-community/datetimepicker": "9.1.0",
     "@react-navigation/bottom-tabs": "^7.20.0",
+    "@react-navigation/elements": "^2.9.44",
     "@react-navigation/native": "^7.5.0",
     "@react-navigation/native-stack": "^7.20.0",
     "@shopify/react-native-skia": "2.6.2",
@@ -12,6 +13,7 @@
     "decimal.js": "^10.6.0",
     "expo": "~57.0.27",
     "expo-apple-authentication": "~57.0.2",
+    "expo-blur": "~57.0.3",
     "expo-crypto": "~57.0.3",
     "expo-dev-client": "~57.0.19",
     "expo-file-system": "~57.0.7",
@@ -57,6 +59,8 @@
     "ios": "expo run:ios",
     "web": "setup-skia-web public && expo start --web",
     "typecheck": "tsc --noEmit",
+    "release:check": "node scripts/release.mjs check",
+    "release:bump": "node scripts/release.mjs bump",
     "test": "vitest run",
     "build:web": "setup-skia-web public && expo export --platform web --output-dir dist/web",
     "build:ios": "expo export --platform ios --output-dir dist/ios"

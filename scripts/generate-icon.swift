@@ -8,8 +8,12 @@ let fontURL = root.appendingPathComponent("assets/fonts/Poppins-SemiBold.ttf")
 CTFontManagerRegisterFontsForURL(fontURL as CFURL, .process, nil)
 let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8,
   bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-context.setFillColor(CGColor(gray: 0.067, alpha: 1))
-context.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+let space = CGColorSpaceCreateDeviceRGB()
+// Depth without decoration: a soft vertical ink gradient (CoreGraphics' origin is bottom-left) and a glow under the dot.
+let ink = CGGradient(colorsSpace: space, colors: [CGColor(gray: 0.13, alpha: 1), CGColor(gray: 0.02, alpha: 1)] as CFArray, locations: [0, 1])!
+context.drawLinearGradient(ink, start: CGPoint(x: 512, y: 1024), end: CGPoint(x: 512, y: 0), options: [])
+let glow = CGGradient(colorsSpace: space, colors: [CGColor(red: 0, green: 0.333, blue: 0.91, alpha: 0.42), CGColor(red: 0, green: 0.333, blue: 0.91, alpha: 0)] as CFArray, locations: [0, 1])!
+context.drawRadialGradient(glow, startCenter: CGPoint(x: 820, y: 810), startRadius: 0, endCenter: CGPoint(x: 820, y: 810), endRadius: 300, options: [])
 let font = CTFontCreateWithName("Poppins-SemiBold" as CFString, 450, nil)
 let attributes: [NSAttributedString.Key: Any] = [
   NSAttributedString.Key(kCTFontAttributeName as String): font,

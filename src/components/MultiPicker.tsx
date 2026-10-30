@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import type { Currency } from '../domain';
 import type { CountryCode } from '../data/world';
-import { Field, Glass, Icon, Sheet, T, Title, haptic, useTheme } from '../ui';
+import { Field, Glass, Icon, Press, Sheet, T, Title, haptic, useTheme } from '../ui';
 import { Flag } from './Flag';
 
 export type PickerItem<C extends Currency | CountryCode> = { code: C; title: string; detail: string };
@@ -21,18 +21,16 @@ export function MultiPicker<C extends Currency | CountryCode>({ label, sheetTitl
   return <View style={{ gap: 8 }}>
     <T style={[s.muted, { paddingHorizontal: 4 }]}>{label}</T>
     <View style={s.wrap}>
-      {selected.map(code => <Pressable key={code} accessibilityRole="button" accessibilityLabel={`Remove ${titles.get(code) ?? code}`} onPress={() => toggle(code)}
-        style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.95 : 1 }] })}>
+      {selected.map(code => <Press key={code} accessibilityRole="button" accessibilityLabel={`Remove ${titles.get(code) ?? code}`} onPress={() => toggle(code)}>
         <Glass interactive style={[s.chip, { paddingLeft: 8 }]}>
           <Flag code={code} size={24} /><T style={s.chipText}>{titles.get(code) ?? code}</T><Icon name="xmark" size={11} color={c.muted} fallback={'\u00d7'} />
         </Glass>
-      </Pressable>)}
-      <Pressable accessibilityRole="button" accessibilityLabel={sheetTitle} onPress={() => { haptic('select'); setOpen(true); }}
-        style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.95 : 1 }] })}>
+      </Press>)}
+      <Press accessibilityRole="button" accessibilityLabel={sheetTitle} onPress={() => { haptic('select'); setOpen(true); }}>
         <View style={[s.chip, { borderWidth: 1, borderStyle: 'dashed', borderColor: c.accent }]}>
           <Icon name="plus" size={13} color={c.accent} fallback="+" /><T style={[s.chipText, { color: c.accent }]}>Add</T>
         </View>
-      </Pressable>
+      </Press>
     </View>
     {!!hint && <T style={[s.muted, { paddingHorizontal: 4 }]}>{hint}</T>}
     <Sheet visible={open} onClose={close}>

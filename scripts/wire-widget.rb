@@ -15,6 +15,14 @@ FileUtils.mkdir_p(directory)
 FileUtils.cp(File.join(root, 'native-widget', "#{name}.swift"), directory)
 fonts = Dir[File.join(root, 'assets', 'fonts', '*.ttf')]
 fonts.each { |font| FileUtils.cp(font, directory) }
+# The same flat circle flags the app uses, named by the codes the widget snapshot sends (country codes plus "eu").
+flags_dir = File.join(directory, 'Flags')
+FileUtils.mkdir_p(flags_dir)
+Dir[File.join(root, 'node_modules', 'react-native-circle-flags', 'src', 'country', '*-flag')].each do |source|
+  flag = File.basename(source, '-flag')
+  next unless flag.match?(/\A[a-z]{2}\z/) || flag == 'european_union'
+  FileUtils.cp(File.join(source, "#{flag}@3x.webp"), File.join(flags_dir, "flag-#{flag == 'european_union' ? 'eu' : flag}.webp"))
+end
 Xcodeproj::Plist.write_to_path({
   'CFBundleDisplayName' => 'PocketFX', 'CFBundleIdentifier' => '$(PRODUCT_BUNDLE_IDENTIFIER)',
   'CFBundleExecutable' => '$(EXECUTABLE_NAME)', 'CFBundleName' => '$(PRODUCT_NAME)',
@@ -33,6 +41,9 @@ def add_file(group, phase, path)
 end
 add_file(group, widget.source_build_phase, "#{name}.swift")
 fonts.each { |font| add_file(group, widget.resources_build_phase, File.basename(font)) }
+flags_ref = group.files.find { |file| file.path == 'Flags' } || group.new_reference('Flags')
+flags_ref.last_known_file_type = 'folder'
+widget.resources_build_phase.add_file_reference(flags_ref, true)
 widget.add_system_frameworks(['WidgetKit', 'SwiftUI'])
 widget.build_configurations.each do |config|
   config.build_settings.merge!({

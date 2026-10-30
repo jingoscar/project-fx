@@ -8,6 +8,12 @@ export type Routes = {
   TripEdit: { id?: string; countries?: CountryCode[] };
   ExpenseEdit: { id?: string; amount?: string; currency?: Currency; rate?: Rate | null };
   Story: { tripId: string };
-  Pro: undefined;
+  Pro: { reason?: ProReason } | undefined;
 };
+export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi';
 export const navigation = createNavigationContainerRef<Routes>();
+// Free covers three trips; past that, starting another opens Pro instead. Existing trips always stay open.
+export function openNewTrip(allowed: boolean) {
+  if (allowed) navigation.navigate('TripEdit', {});
+  else navigation.navigate('Pro', { reason: 'trips' });
+}

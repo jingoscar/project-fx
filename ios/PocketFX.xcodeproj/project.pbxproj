@@ -19,6 +19,7 @@
 		7347C5AC7FD357570FED5A97 /* PocketFXWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F291EF1CADB1017FF6E35863 /* PocketFXWidget.swift */; };
 		78CD549BB8666B2F72B4DAD3 /* Poppins-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3767A0647801E2347C93BC4B /* Poppins-SemiBold.ttf */; };
 		8E0D468D49AC93E02E20D0AD /* PocketFXWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 3E4FB5872DCE1BE6885E1608 /* PocketFXWidget.appex */; };
+		AA796D6F992DC2D63D648BC4 /* Flags in Resources */ = {isa = PBXBuildFile; fileRef = 3A4B2013F7F9CE3CD6639FB6 /* Flags */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		BD59BC9D83962B584D9EE26A /* libPods-PocketFX.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 43F9A29E06C92D8FB2EAA428 /* libPods-PocketFX.a */; };
 		D0EC0016235A5B6BE525F38F /* PocketFXUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD445E8DFABD64E403D568E1 /* PocketFXUITests.swift */; };
@@ -65,6 +66,7 @@
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = PocketFX/Info.plist; sourceTree = "<group>"; };
 		3550D69B23F884FE741EA7BF /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = PocketFX/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3767A0647801E2347C93BC4B /* Poppins-SemiBold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "Poppins-SemiBold.ttf"; sourceTree = "<group>"; };
+		3A4B2013F7F9CE3CD6639FB6 /* Flags */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder; path = Flags; sourceTree = "<group>"; };
 		3E4FB5872DCE1BE6885E1608 /* PocketFXWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PocketFXWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		40C8B8868937761736CC028B /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		43F9A29E06C92D8FB2EAA428 /* libPods-PocketFX.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-PocketFX.a"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -164,6 +166,7 @@
 				AD53985D4A5EF34620FD93CA /* Poppins-Regular.ttf */,
 				02A90D8CCBBB6C7284D56FFC /* Poppins-Bold.ttf */,
 				3767A0647801E2347C93BC4B /* Poppins-SemiBold.ttf */,
+				3A4B2013F7F9CE3CD6639FB6 /* Flags */,
 			);
 			name = PocketFXWidget;
 			path = PocketFXWidget;
@@ -362,6 +365,7 @@
 				07321E110B5784EA30F5E6F1 /* Poppins-Regular.ttf in Resources */,
 				E0F13F2CFFE3891A45FE7115 /* Poppins-Bold.ttf in Resources */,
 				78CD549BB8666B2F72B4DAD3 /* Poppins-SemiBold.ttf in Resources */,
+				AA796D6F992DC2D63D648BC4 /* Flags in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -581,7 +585,7 @@
 					"@executable_path/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.4;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -616,7 +620,7 @@
 					"@executable_path/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.4;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",

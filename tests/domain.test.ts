@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { convert, csv, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
+import { canCreateTrip, convert, convertBack, csv, finishDate, pace, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
 
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.009', date: '2026-10-12', fetchedAt: '2026-10-12T00:00:00.000Z', provider: 'Frankfurter' };
-const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [] };
+const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [], budgets: {} };
 export const expense: Expense = { kind: 'expense', id: '22222222-2222-4222-8222-222222222222', tripId: trip.id, revision: 1, deleted: false,
   amount: '2400', currency: 'JPY', homeAmount: '2160', rate, fee: '0', actual: false, category: 'Food', name: '=HYPERLINK("bad")', note: 'a,"b"\nc', date: '2026-10-12', occurredAt: '2026-10-12T00:00:00.000Z', timezone: 'Asia/Tokyo' };
 describe('money contract', () => {
@@ -21,6 +21,10 @@ describe('money contract', () => {
     expect(() => convert('1', 'JPY', 'SGD', null, '0')).toThrow();
     expect(() => convert('1', 'EUR', 'SGD', rate, '0')).toThrow();
     expect(() => convert('1', 'JPY', 'SGD', rate, '26')).toThrow();
+    expect(convertBack('2160', 'SGD', 'JPY', rate, '0')).toBe('2400');
+    expect(convertBack('2225', 'SGD', 'JPY', rate, '3')).toBe('2400');
+    expect(convertBack('2400', 'SGD', 'SGD', null, '3')).toBe('2400');
+    expect(() => convertBack('2160', 'JPY', 'SGD', rate, '0')).toThrow();
   });
   it('validates localized input and rejects grouping/ambiguous input', () => {
     expect(parseAmount('12,34', 'EUR', 'de-DE')).toBe('1234');
@@ -48,8 +52,9 @@ describe('money contract', () => {
   });
   it('only accepts PocketFX conversion deep links', () => {
     expect(parseLink('https://example.com/convert')).toBeNull();
-    expect(parseLink(`pocketfx://convert?trip=${trip.id}&source=JPY`)).toEqual({ trip: trip.id, source: 'JPY' });
-    expect(parseLink('pocketfx://convert?source=BAD&trip=bad')).toEqual({ trip: null, source: null });
+    expect(parseLink(`pocketfx://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY' });
+    expect(parseLink(`pocketfx://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null });
+    expect(parseLink('pocketfx://convert?source=BAD&trip=bad')).toEqual({ screen: 'convert', trip: null, source: null });
   });
 });
 describe('passport', () => {
@@ -71,6 +76,9 @@ describe('passport', () => {
     expect(tripStage(trip, '2026-10-01')).toBe('planned');
     expect(tripStage(trip, '2026-10-05')).toBe('active');
     expect(tripStage({ ...trip, completed: true }, '2026-10-01')).toBe('visited');
+    expect(finishDate(trip, '2026-10-08')).toBe('2026-10-08');
+    expect(finishDate(trip, '2026-10-20')).toBe('2026-10-12');
+    expect(finishDate(trip, '2026-10-01')).toBe('2026-10-05');
   });
   it('computes ICAO 9303 check digits', () => {
     expect(mrzCheck('L898902C3')).toBe('6');
@@ -119,5 +127,39 @@ describe('date inputs', () => {
     const { formatDay } = await import('../src/domain');
     expect(formatDay('2026-10-05', 'en-GB')).toBe('5 Oct 2026');
     expect(formatDay('bad')).toBe('bad');
+  });
+});
+
+describe('free trip limit', () => {
+  const trips = (n: number, deleted = false) => Array.from({ length: n }, (_, i) => ({ ...trip, id: `11111111-1111-4111-8111-11111111111${i}`, deleted }));
+  it('allows three trips on free and never counts deleted ones', () => {
+    expect(canCreateTrip([], false)).toBe(true);
+    expect(canCreateTrip(trips(2), false)).toBe(true);
+    expect(canCreateTrip(trips(3), false)).toBe(false);
+    expect(canCreateTrip([...trips(2), ...trips(1, true), expense], false)).toBe(true);
+    expect(tripCount([...trips(3), expense])).toBe(3);
+  });
+  it('is unlimited with Pro', () => {
+    expect(canCreateTrip(trips(9), true)).toBe(true);
+  });
+  it('reads trips saved before category budgets existed', () => {
+    const { budgets, ...legacy } = trip;
+    expect(tripSchema.parse(legacy).budgets).toEqual({});
+    expect(tripSchema.parse({ ...trip, budgets: { Food: '5000' } }).budgets).toEqual({ Food: '5000' });
+  });
+});
+describe('budget pacing', () => {
+  const budgeted = { ...trip, budget: '80000' };
+  it('splits what is left across the remaining days, today included', () => {
+    expect(pace(budgeted, '20000', '2026-10-08')).toEqual({ remaining: '60000', daysLeft: 5, daily: '12000', expected: '40000', status: 'steady' });
+  });
+  it('flags spending ahead of an even plan and over budget', () => {
+    expect(pace(budgeted, '50000', '2026-10-08')?.status).toBe('fast');
+    expect(pace(budgeted, '90000', '2026-10-08')).toMatchObject({ remaining: '-10000', daily: '0', status: 'over' });
+  });
+  it('handles trips that have not started or are finished', () => {
+    expect(pace(budgeted, '0', '2026-10-01')).toMatchObject({ daysLeft: 8, daily: '10000', status: 'upcoming' });
+    expect(pace({ ...budgeted, completed: true }, '20000', '2026-10-20')).toMatchObject({ daysLeft: 0, daily: null, status: 'steady' });
+    expect(pace(trip, '20000')).toBeNull();
   });
 });
