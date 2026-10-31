@@ -17,7 +17,7 @@ export function useRate(source: Currency, home: Currency, date?: string) {
       if (!active) return;
       setRate(cache);
       if (cache && Date.now() - Date.parse(cache.fetchedAt) < 3600000 && revision === 0) {
-        setMessage(cache.provider === 'Identity' ? 'Same currency. No FX fee.' : 'Saved daily reference.');
+        setMessage(cache.provider === 'Identity' ? 'Same currency. No conversion fee.' : 'Saved daily reference.');
         return;
       }
       try {

@@ -19,6 +19,7 @@ beforeAll(async () => {
     grant usage on schema auth to authenticated, anon;
     insert into auth.users values ('${alice}'), ('${bob}');`);
   await db.exec(readFileSync(new URL('../supabase/migrations/202610120001_ledger.sql', import.meta.url), 'utf8'));
+  await db.exec(readFileSync(new URL('../supabase/migrations/202610310001_everyday.sql', import.meta.url), 'utf8'));
 }, 30000);
 afterAll(() => db.close());
 describe('Postgres ledger RPCs and isolation', () => {
@@ -50,5 +51,17 @@ describe('Postgres ledger RPCs and isolation', () => {
     expect(feed.rows[0].result.records.at(-1)?.deleted).toBe(true);
     await actor(bob);
     expect((await db.query<{ result: { records: unknown[] } }>('select public.pull_records(0) result')).rows[0].result.records).toEqual([]);
+  });
+  it('accepts Everyday expenses and lets them move into a trip once', async () => {
+    await actor(bob);
+    const bobTrip = { ...trip, id: '88888888-8888-4888-8888-888888888888' };
+    await db.query('select public.apply_record($1,0,$2::jsonb)', ['99999999-9999-4999-8999-999999999991', JSON.stringify(bobTrip)]);
+    const expense = { kind: 'expense', id: '99999999-9999-4999-8999-999999999990', tripId: null, revision: 0, deleted: false, amount: '450', currency: 'SGD',
+      homeAmount: '450', rate: { source: 'SGD', home: 'SGD', value: '1' }, fee: '0', actual: false, category: 'Food', name: 'Kopi', note: '', date: '2026-10-31', source: 'wallet', review: true };
+    const apply = (op: string, revision: number, payload: object) => db.query('select public.apply_record($1,$2,$3::jsonb)', [op, revision, JSON.stringify(payload)]);
+    await apply('99999999-9999-4999-8999-999999999992', 0, expense);
+    await expect(apply('99999999-9999-4999-8999-999999999993', 1, { ...expense, source: 'bank' })).rejects.toThrow(/Invalid expense/);
+    await apply('99999999-9999-4999-8999-999999999994', 1, { ...expense, tripId: bobTrip.id, review: false });
+    await expect(apply('99999999-9999-4999-8999-999999999995', 2, expense)).rejects.toThrow(/cannot change trips/);
   });
 });

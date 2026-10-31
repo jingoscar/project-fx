@@ -1,4 +1,4 @@
-# PocketFX
+# Pouchy
 
 A React Native + Swift iPhone app for fast currency conversion and offline-first trip spending. Poppins typography, black/white surfaces, and an electric-blue accent.
 
@@ -50,13 +50,13 @@ The database locks a per-account revision counter inside each write transaction 
 
 ### iOS identity, widget and StoreKit
 
-The development defaults are `com.pocketfx.app`, `group.com.pocketfx.app`, and `com.pocketfx.app.pro`. These are **provisional identifiers**, not registered claims.
+The development defaults are `com.jwgconsulting.pouchy.app`, `group.com.jwgconsulting.pouchy.app`, and `com.jwgconsulting.pouchy.app.pro`. These are **provisional identifiers**, not registered claims.
 
-- Select your Apple Developer team for both targets in `ios/PocketFX.xcworkspace`.
+- Select your Apple Developer team for both targets in `ios/Pouchy.xcworkspace`.
 - Register the app and widget identifiers, enable Sign in with Apple, and give both targets the same App Group.
 - If changing identifiers, update `app.config.ts`, both target build settings, both entitlements, both Info.plists, and the product id consistently. The committed native project is not automatically rewritten by environment variables.
-- Create a **non-consumable** App Store Connect product matching `PocketFXProProduct` in the app Info.plist. Price is loaded from StoreKit, never hardcoded.
-- `native-widget/PocketFXWidget.swift` is the widget source; `ruby scripts/wire-widget.rb` copies it and font resources into the owned Xcode target. The generated target is committed.
+- Create a **non-consumable** App Store Connect product matching `PouchyProProduct` in the app Info.plist. Price is loaded from StoreKit, never hardcoded.
+- `native-widget/PouchyWidget.swift` is the widget source; `ruby scripts/wire-widget.rb` copies it and font resources into the owned Xcode target. The generated target is committed.
 - Do not run `expo prebuild --clean`: it would delete owned native wiring. If deliberately regenerating, reapply deployment target 17.0, widget wiring, entitlements and signing, then reinstall pods.
 
 There is no production Pro bypass. Missing native modules, unavailable products and unconfigured accounts are visibly reported, not silently simulated.
@@ -68,18 +68,18 @@ npm run typecheck
 npm test
 npm run build:web
 npm run build:ios
-xcodebuild -workspace ios/PocketFX.xcworkspace -scheme PocketFX \
+xcodebuild -workspace ios/Pouchy.xcworkspace -scheme Pouchy \
   -configuration Debug -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
 ```
 
-The native UI persistence test uses the `PocketFXChecks` scheme and an explicit Metro URL at port 8082:
+The native UI persistence test uses the `PouchyChecks` scheme and an explicit Metro URL at port 8082:
 
 ```sh
 NODE_OPTIONS=--dns-result-order=ipv4first npx expo start --dev-client --localhost --port 8082
 # In another terminal, using a booted iPhone simulator:
-xcodebuild test -workspace ios/PocketFX.xcworkspace -scheme PocketFXChecks \
+xcodebuild test -workspace ios/Pouchy.xcworkspace -scheme PouchyChecks \
   -destination 'platform=iOS Simulator,id=YOUR_SIMULATOR_UUID' \
   -parallel-testing-enabled NO -test-timeouts-enabled YES \
   -maximum-test-execution-time-allowance 180 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
@@ -98,9 +98,9 @@ npm run release:check        # versions, signing team, privacy manifest, .env va
 npm run release:bump         # before every upload after the first: raises the app AND widget build number together
 ```
 
-Then archive `ios/PocketFX.xcworkspace` (scheme PocketFX, Any iOS Device) in Xcode and upload from the Organizer. `.env` must be present when archiving because `EXPO_PUBLIC_*` values are built into the bundle.
+Then archive `ios/Pouchy.xcworkspace` (scheme Pouchy, Any iOS Device) in Xcode and upload from the Organizer. `.env` must be present when archiving because `EXPO_PUBLIC_*` values are built into the bundle.
 
-`site/` holds the public home, privacy and support pages. Host the folder on any static HTTPS host, then set `EXPO_PUBLIC_PRIVACY_URL` and `EXPO_PUBLIC_SUPPORT_URL` in `.env` and enter the same URLs in App Store Connect. Keep `privacy.html` in step with `ios/PocketFX/PrivacyInfo.xcprivacy`, the `privacyManifests` block in `app.config.ts` and the App Privacy answers.
+`site/` holds the public home, privacy and support pages. Host the folder on any static HTTPS host, then set `EXPO_PUBLIC_PRIVACY_URL` and `EXPO_PUBLIC_SUPPORT_URL` in `.env` and enter the same URLs in App Store Connect. Keep `privacy.html` in step with `ios/Pouchy/PrivacyInfo.xcprivacy`, the `privacyManifests` block in `app.config.ts` and the App Privacy answers.
 
 ## Release gates / known limitations
 

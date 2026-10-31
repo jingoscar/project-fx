@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { canCreateTrip, convert, convertBack, csv, finishDate, pace, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
+import { amount, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
 
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.009', date: '2026-10-12', fetchedAt: '2026-10-12T00:00:00.000Z', provider: 'Frankfurter' };
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [], budgets: {} };
 export const expense: Expense = { kind: 'expense', id: '22222222-2222-4222-8222-222222222222', tripId: trip.id, revision: 1, deleted: false,
-  amount: '2400', currency: 'JPY', homeAmount: '2160', rate, fee: '0', actual: false, category: 'Food', name: '=HYPERLINK("bad")', note: 'a,"b"\nc', date: '2026-10-12', occurredAt: '2026-10-12T00:00:00.000Z', timezone: 'Asia/Tokyo' };
+  amount: '2400', currency: 'JPY', homeAmount: '2160', rate, fee: '0', actual: false, category: 'Food', name: '=HYPERLINK("bad")', note: 'a,"b"\nc', date: '2026-10-12', occurredAt: '2026-10-12T00:00:00.000Z', timezone: 'Asia/Tokyo', source: 'manual', review: false };
 describe('money contract', () => {
   it('honors zero, two and three minor-unit digits', () => {
     expect(digits('JPY')).toBe(0); expect(digits('USD')).toBe(2); expect(digits('KWD')).toBe(3);
@@ -32,6 +32,15 @@ describe('money contract', () => {
       expect(() => parseAmount(input, 'USD', 'en-US')).toThrow();
     }
     expect(money('99999999999999', 'SGD')).toBe('SGD 999,999,999,999.99');
+    expect(money('123450', 'SGD', { locale: 'de-DE' })).toBe('SGD 1.234,50');
+    expect(money('123456750', 'INR', { locale: 'en-IN' })).toBe('INR 12,34,567.50');
+    expect(money('1200', 'JPY', { locale: 'en-US' })).toBe('JPY 1,200');
+    expect(money('-50', 'SGD', { locale: 'en-US' })).toBe('SGD -0.50');
+    expect(money('1234000', 'SGD', { compact: true, locale: 'en-US' })).toBe('SGD 12.3K');
+    expect(money('999999', 'SGD', { compact: true, locale: 'en-US' })).toBe('SGD 9,999.99');
+    expect(amount('99995000', 'SGD', { compact: true, locale: 'en-US' })).toBe('1M');
+    expect(rateText({ source: 'JPY', home: 'SGD', value: '0.00891234' }, 'en-US')).toBe('1 JPY = 0.0089123 SGD');
+    expect(rateText({ source: 'SGD', home: 'IDR', value: '12345.678' }, 'de-DE')).toBe('1 SGD = 12.346 IDR');
   });
   it('retains saved totals, excludes deleted and unconverted expenses', () => {
     expect(total([expense, { ...expense, deleted: true }, { ...expense, homeAmount: null }])).toBe('2160');
@@ -50,11 +59,11 @@ describe('money contract', () => {
     expect(output).toContain('"21.60"');
     expect(output).toContain('"a,""b""\nc"');
   });
-  it('only accepts PocketFX conversion deep links', () => {
+  it('only accepts Pouchy conversion deep links', () => {
     expect(parseLink('https://example.com/convert')).toBeNull();
-    expect(parseLink(`pocketfx://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY' });
-    expect(parseLink(`pocketfx://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null });
-    expect(parseLink('pocketfx://convert?source=BAD&trip=bad')).toEqual({ screen: 'convert', trip: null, source: null });
+    expect(parseLink(`pouchy://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY' });
+    expect(parseLink(`pouchy://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null });
+    expect(parseLink('pouchy://convert?source=BAD&trip=bad')).toEqual({ screen: 'convert', trip: null, source: null });
   });
 });
 describe('passport', () => {
@@ -90,7 +99,7 @@ describe('passport', () => {
   it('builds two 44-character MRZ lines', () => {
     const lines = mrz({ nation: 'SGP', document: 'PFX012003', issued: '2026-10-05', expires: '2026-10-12', personal: '12C3T40D' });
     expect(lines.map(l => l.length)).toEqual([44, 44]);
-    expect(lines[0]).toBe('P<SGPPOCKETFX<<TRAVELLER' + '<'.repeat(20));
+    expect(lines[0]).toBe('P<SGPPOUCHY<<TRAVELLER' + '<'.repeat(22));
     expect(lines[1]).toMatch(/^[A-Z0-9<]{44}$/);
     expect(lines[1].slice(0, 10)).toBe(`PFX012003${mrzCheck('PFX012003')}`);
     expect(lines[1].slice(13, 20)).toBe(`261005${mrzCheck('261005')}`);

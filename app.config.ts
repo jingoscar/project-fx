@@ -1,17 +1,18 @@
 import type { ExpoConfig } from 'expo/config';
 
-const bundleIdentifier = process.env.IOS_BUNDLE_ID || 'com.pocketfx.app';
+const bundleIdentifier = process.env.IOS_BUNDLE_ID || 'com.jwgconsulting.pouchy.app';
 const config: ExpoConfig = {
-  name: 'PocketFX',
-  slug: 'pocketfx',
+  name: 'Pouchy',
+  slug: 'pouchy',
   version: '1.0.0',
-  scheme: 'pocketfx',
+  scheme: 'pouchy',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   platforms: ['ios', 'web'],
   ios: {
     bundleIdentifier,
+    appleTeamId: '7PM3FT67TF',
     supportsTablet: false,
     usesAppleSignIn: true,
     entitlements: { 'com.apple.security.application-groups': [`group.${bundleIdentifier}`] },
@@ -34,11 +35,15 @@ const config: ExpoConfig = {
     },
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
-      PocketFXAppGroup: `group.${bundleIdentifier}`,
-      PocketFXProProduct: process.env.IOS_PRO_PRODUCT_ID || `${bundleIdentifier}.pro`,
+      PouchyAppGroup: `group.${bundleIdentifier}`,
+      PouchyProProduct: process.env.IOS_PRO_PRODUCT_ID || `${bundleIdentifier}.pro`,
     },
   },
-  plugins: ['expo-font', 'expo-sqlite', 'expo-secure-store', 'expo-apple-authentication'],
-  web: { name: 'PocketFX', favicon: './assets/favicon.png' },
+  plugins: ['expo-font', 'expo-sqlite', 'expo-secure-store', 'expo-apple-authentication', ['expo-image-picker', {
+    photosPermission: 'Pouchy uses a photo you choose as a trip background. Photos stay on your iPhone.',
+    cameraPermission: 'Pouchy can use a photo you take as a trip background. Photos stay on your iPhone.',
+    microphonePermission: 'Pouchy never records audio. iOS requires this note because the photo picker can also open the camera.',
+  }]],
+  web: { name: 'Pouchy', favicon: './assets/favicon.png' },
 };
 export default config;

@@ -1,14 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { canCreateTrip, prefsSchema, type Preferences, type RecordData } from './domain';
+import { canCreateTrip, convert, localDate, prefsSchema, type Currency, type Expense, type Preferences, type RecordData } from './domain';
 import { loadPreferences, loadRecords, patchPreferences, saveRecord } from './data/repository';
 import { accountConfigured, supabase, sync, SyncConflict } from './services/account';
+import { cachedRate, fetchRate } from './services/rates';
+import { inboxSchema, walletDraft } from './autolog';
 import { travelNative } from '../modules/travel-native';
 import { report, subscribeIssues, type ErrorContext, type Issue } from './errors';
 
 export type ActiveIssue = Issue & { retry?: () => void };
 // Development builds only: EXPO_PUBLIC_DEV_PRO=1 unlocks Pro for testing. Release builds (__DEV__ false) ignore it.
 export const devPro = __DEV__ && process.env.EXPO_PUBLIC_DEV_PRO === '1';
+async function withRate(expense: Expense, home: Currency): Promise<Expense> {
+  const day = expense.date === localDate() ? undefined : expense.date;
+  const rate = await fetchRate(expense.currency, home, day).catch(e => { report(e, 'rates'); return cachedRate(expense.currency, home, day); });
+  return rate ? { ...expense, rate, homeAmount: convert(expense.amount, expense.currency, home, rate, expense.fee) } : expense;
+}
 function useModel() {
   const [namespace, setNamespace] = useState('guest');
   const [records, setRecords] = useState<RecordData[]>([]);
@@ -81,6 +88,34 @@ function useModel() {
   useEffect(() => {
     if (ready && namespace !== 'guest') void syncNow();
   }, [ready, namespace, syncNow]);
+  const importing = useRef(false);
+  const importWallet = useCallback(async () => {
+    if (!travelNative || importing.current) return;
+    importing.current = true;
+    try {
+      const target = namespaceRef.current;
+      const inbox = await travelNative.readInbox();
+      if (!inbox.length) return;
+      const [current, prefs] = await Promise.all([loadRecords(target), loadPreferences(target)]);
+      const known = new Set(current.map(r => r.id));
+      let logged = 0;
+      for (const item of inbox) {
+        const entry = inboxSchema.safeParse((() => { try { return JSON.parse(item.json); } catch { return null; } })());
+        const draft = entry.success && !known.has(entry.data.id.toLowerCase()) ? walletDraft(entry.data, current, prefs) : null;
+        if (draft) { await saveRecord(target, await withRate(draft.expense, draft.home)); logged++; }
+      }
+      await travelNative.clearInbox(inbox.map(item => item.id));
+      if (target !== namespaceRef.current || !logged) return;
+      await reload();
+      setNotice({ text: logged === 1 ? 'Logged an Apple Pay purchase. Check it when you can.' : `Logged ${logged} Apple Pay purchases. Check them when you can.`, undo: null });
+      void syncNow();
+    } catch (e) { report(e, 'storage'); } finally { importing.current = false; }
+  }, [reload, syncNow]);
+  useEffect(() => {
+    if (!ready) return;
+    travelNative?.setAutoLog(preferences.autoLog).catch(e => report(e, 'storage'));
+    void importWallet();
+  }, [ready, namespace, preferences.autoLog, importWallet]);
   useEffect(() => {
     const reconcile = () => {
       if (travelNative) travelNative.entitled().then(setPro).catch(e => report(e, 'purchase'));
@@ -92,10 +127,10 @@ function useModel() {
         if (status === 'active') supabase().auth.startAutoRefresh();
         else supabase().auth.stopAutoRefresh();
       }
-      if (status === 'active') { reconcile(); void syncNow(); }
+      if (status === 'active') { reconcile(); void syncNow(); void importWallet(); }
     });
     return () => { listener.remove(); purchaseListener?.remove(); };
-  }, [syncNow]);
+  }, [syncNow, importWallet]);
   const save = useCallback(async (record: RecordData) => {
     const next = await saveRecord(namespaceRef.current, record);
     await reload();

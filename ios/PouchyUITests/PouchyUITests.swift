@@ -1,6 +1,6 @@
 import XCTest
 
-final class PocketFXUITests: XCTestCase {
+final class PouchyUITests: XCTestCase {
   private func reveal(_ element: XCUIElement, app: XCUIApplication) {
     for _ in 0..<8 {
       if element.isHittable { return }
@@ -11,7 +11,7 @@ final class PocketFXUITests: XCTestCase {
   func testConfirmedExpensePersistsAcrossProcessRelaunch() throws {
     continueAfterFailure = false
     executionTimeAllowance = 180
-    let app = XCUIApplication(bundleIdentifier: "com.pocketfx.app")
+    let app = XCUIApplication(bundleIdentifier: "com.jwgconsulting.pouchy.app")
     app.launchArguments = [
       "--initialUrl", "http://127.0.0.1:8082",
       "-EXDevMenuIsOnboardingFinished", "YES",
@@ -70,7 +70,7 @@ final class PocketFXUITests: XCTestCase {
     reveal(entry, app: app)
     XCTAssertTrue(entry.waitForExistence(timeout: 5))
     let screenshot = XCTAttachment(screenshot: app.screenshot())
-    screenshot.name = "Persisted PocketFX expense"
+    screenshot.name = "Persisted Pouchy expense"
     screenshot.lifetime = .keepAlways
     add(screenshot)
   }

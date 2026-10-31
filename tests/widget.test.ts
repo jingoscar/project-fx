@@ -5,7 +5,7 @@ import { widgetSnapshot, widgetSources } from '../src/widget';
 
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: '100000', start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: ['jp'], budgets: {} };
 const later: Trip = { ...trip, id: '22222222-2222-4222-8222-222222222222', name: 'Paris', source: 'EUR', countries: ['fr'], start: '2026-12-01', end: '2026-12-05' };
-const expense: Expense = { kind: 'expense', id: '33333333-3333-4333-8333-333333333333', tripId: trip.id, amount: '1000', currency: 'JPY', homeAmount: '900', rate: null, fee: '0', actual: true, category: 'Food', name: 'Ramen', note: '', date: '2026-10-06', occurredAt: '2026-10-06T03:00:00.000Z', timezone: 'Asia/Tokyo', deleted: false, revision: 1 };
+const expense: Expense = { kind: 'expense', id: '33333333-3333-4333-8333-333333333333', tripId: trip.id, amount: '1000', currency: 'JPY', homeAmount: '900', rate: null, fee: '0', actual: true, category: 'Food', name: 'Ramen', note: '', date: '2026-10-06', occurredAt: '2026-10-06T03:00:00.000Z', timezone: 'Asia/Tokyo', deleted: false, revision: 1, source: 'manual', review: false };
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.0089', provider: 'Frankfurter', date: '2026-10-07', fetchedAt: '2026-10-07T00:00:00.000Z' };
 const build = (hideSpend: boolean, pro = true) => widgetSnapshot({
   records: [later, trip, expense], preferences: prefsSchema.parse({ activeTrip: trip.id, hideSpend, favorites: ['SGD', 'JPY', 'EUR'] }),

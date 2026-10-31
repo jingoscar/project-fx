@@ -41,7 +41,7 @@ struct Snapshot: Decodable {
 enum Store {
   enum Load { case missing, unreadable, ready(Snapshot) }
   static func load() -> Load {
-    guard let group = Bundle.main.object(forInfoDictionaryKey: "PocketFXAppGroup") as? String,
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "PouchyAppGroup") as? String,
           let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appendingPathComponent("widget.json") else {
       return .unreadable
     }
@@ -267,13 +267,18 @@ private let categorySymbols = ["Food": "fork.knife", "Transport": "tram.fill", "
                                "Experiences": "sparkles", "Shopping": "bag.fill", "Other": "square.grid.2x2.fill"]
 // Small rates read badly as "1 JPY = S$0.01", so the widget scales up to the first amount worth reading.
 private func unit(for value: Double) -> Double { value >= 0.1 ? 1 : pow(10, ceil(-log10(value))) }
+// Same style as the app: code first, the device's number format, each currency's own decimals.
+private func money(_ value: Double, _ code: String) -> String {
+  let digits = ["JPY", "KRW", "VND"].contains(code) ? 0 : ["KWD", "BHD"].contains(code) ? 3 : 2
+  return "\(code) \(value.formatted(.number.precision(.fractionLength(digits))))"
+}
 private func referenceDay(_ date: String) -> String {
   guard let day = try? Date("\(date)T12:00:00Z", strategy: .iso8601) else { return date }
   return day.formatted(.dateTime.day().month(.abbreviated))
 }
 private func link(_ host: String, _ items: [String: String?]) -> URL? {
   var url = URLComponents()
-  url.scheme = "pocketfx"
+  url.scheme = "pouchy"
   url.host = host
   url.queryItems = items.compactMap { key, value in value.map { URLQueryItem(name: key, value: $0) } }
   return url.url
@@ -291,13 +296,13 @@ private struct RateBlock: View {
         if let quote = rate.quote {
           let base = unit(for: quote.value)
           Text("\(base.formatted()) \(rate.source) =").font(poppins("Regular", 11)).foregroundStyle(.white.opacity(0.85))
-          Text((base * quote.value).formatted(.currency(code: rate.home)))
+          Text(money(base * quote.value, rate.home))
             .font(poppins("SemiBold", compact ? 20 : 24)).foregroundStyle(.white).minimumScaleFactor(0.5).lineLimit(1)
             .contentTransition(.numericText(value: quote.value))
           Label(quote.date.isEmpty ? "Same currency" : referenceDay(quote.date), systemImage: "clock")
             .font(poppins("Regular", 10)).foregroundStyle(.white.opacity(0.75)).labelStyle(.titleAndIcon)
         } else {
-          Text("Open PocketFX for a rate").font(poppins("SemiBold", 15)).foregroundStyle(.white)
+          Text("Open Pouchy for a rate").font(poppins("SemiBold", 15)).foregroundStyle(.white)
         }
       }.frame(maxWidth: .infinity, alignment: .leading).frosted()
     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -314,7 +319,7 @@ private struct CheatSheet: View {
           HStack {
             Text("\((base * multiple).formatted()) \(rate.source)").font(poppins("Regular", 12)).foregroundStyle(.white.opacity(0.8))
             Spacer(minLength: 6)
-            Text((base * multiple * quote.value).formatted(.currency(code: rate.home)))
+            Text(money(base * multiple * quote.value, rate.home))
               .font(poppins("Medium", 12)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
               .contentTransition(.numericText(value: quote.value))
           }
@@ -368,7 +373,7 @@ private struct Message: View {
   let detail: String
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Eyebrow(text: "PocketFX", symbol: "arrow.left.arrow.right")
+      Eyebrow(text: "Pouchy", symbol: "arrow.left.arrow.right")
       Spacer(minLength: 0)
       Text(title).font(poppins("SemiBold", 18)).foregroundStyle(.white).minimumScaleFactor(0.7)
       Text(detail).font(poppins("Regular", 12)).foregroundStyle(.white.opacity(0.8))
@@ -377,7 +382,7 @@ private struct Message: View {
 }
 private func emptyMessage(_ entry: Entry) -> Message {
   entry.load == .unreadable
-    ? Message(title: "Open PocketFX", detail: "to refresh this widget.")
+    ? Message(title: "Open Pouchy", detail: "to refresh this widget.")
     : Message(title: "Ready when you are.", detail: "Tap to convert.")
 }
 
@@ -415,7 +420,7 @@ struct RateView: View {
         HStack(spacing: 16) {
           RateBlock(rate: rate, compact: showsTrip)
           if let trip = entry.trip {
-            Link(destination: tripLink(trip) ?? URL(string: "pocketfx://trip")!) { TripBlock(trip: trip) }
+            Link(destination: tripLink(trip) ?? URL(string: "pouchy://trip")!) { TripBlock(trip: trip) }
           } else {
             CheatSheet(rate: rate)
           }
@@ -424,9 +429,9 @@ struct RateView: View {
         VStack(alignment: .leading, spacing: 14) {
           HStack(alignment: .bottom, spacing: 12) { RateBlock(rate: rate); CheatSheet(rate: rate) }
           if let trip = entry.trip {
-            Link(destination: tripLink(trip) ?? URL(string: "pocketfx://trip")!) { TripBlock(trip: trip, detailed: true) }
+            Link(destination: tripLink(trip) ?? URL(string: "pouchy://trip")!) { TripBlock(trip: trip, detailed: true) }
           } else {
-            Text("Choose a trip in this widget\u{2019}s settings, or start one in PocketFX.")
+            Text("Choose a trip in this widget\u{2019}s settings, or start one in Pouchy.")
               .font(poppins("Regular", 12)).foregroundStyle(.white.opacity(0.8)).frame(maxHeight: .infinity, alignment: .top)
           }
         }
@@ -434,7 +439,7 @@ struct RateView: View {
         RateBlock(rate: rate)
       }
     } else if lockScreen {
-      Label(entry.load == .unreadable ? "Open PocketFX" : "PocketFX", systemImage: "arrow.left.arrow.right")
+      Label(entry.load == .unreadable ? "Open Pouchy" : "Pouchy", systemImage: "arrow.left.arrow.right")
     } else {
       emptyMessage(entry)
     }
@@ -442,18 +447,18 @@ struct RateView: View {
   private func inline(_ rate: RateInfo) -> String {
     guard let quote = rate.quote else { return "\(rate.source) \u{2192} \(rate.home)" }
     let base = unit(for: quote.value)
-    return "\(base.formatted()) \(rate.source) = \((base * quote.value).formatted(.currency(code: rate.home)))"
+    return "\(base.formatted()) \(rate.source) = \(money(base * quote.value, rate.home))"
   }
   @ViewBuilder private var lockedView: some View {
     if family == .accessoryInline {
-      Label("PocketFX Pro", systemImage: "sparkles")
+      Label("Pouchy Pro", systemImage: "sparkles")
     } else if family == .accessoryRectangular {
       VStack(alignment: .leading, spacing: 1) {
-        Label("PocketFX Pro", systemImage: "sparkles").font(poppins("SemiBold", 13))
+        Label("Pouchy Pro", systemImage: "sparkles").font(poppins("SemiBold", 13))
         Text("Unlock in the app").font(poppins("Regular", 11))
       }.frame(maxWidth: .infinity, alignment: .leading)
     } else {
-      Message(title: "Your whole trip, at a glance.", detail: "The large widget is part of PocketFX Pro. Tap to open the app.")
+      Message(title: "Your whole trip, at a glance.", detail: "The large widget is part of Pouchy Pro. Tap to open the app.")
     }
   }
 }
@@ -465,7 +470,7 @@ struct TripView: View {
   let entry: Entry
   var body: some View {
     content
-      .widgetURL(entry.trip.flatMap(tripLink) ?? URL(string: "pocketfx://convert"))
+      .widgetURL(entry.trip.flatMap(tripLink) ?? URL(string: "pouchy://convert"))
       .containerBackground(for: .widget) { Backdrop(hex: entry.trip?.tint) }
   }
   @ViewBuilder private var content: some View {
@@ -484,7 +489,7 @@ struct TripView: View {
         TripBlock(trip: trip)
       }
     } else if entry.load == .ready {
-      Message(title: "No trip yet.", detail: "Start one in PocketFX, then pick it here.")
+      Message(title: "No trip yet.", detail: "Start one in Pouchy, then pick it here.")
     } else {
       emptyMessage(entry)
     }
@@ -495,7 +500,7 @@ struct TripView: View {
 
 struct RateWidget: Widget {
   // Kept from the original static widget so placed widgets survive the update.
-  let kind = "PocketFXWidget"
+  let kind = "PouchyWidget"
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: kind, intent: RateIntent.self, provider: RateProvider()) { RateView(entry: $0) }
       .configurationDisplayName("Rate")
@@ -504,7 +509,7 @@ struct RateWidget: Widget {
   }
 }
 struct TripWidget: Widget {
-  let kind = "PocketFXTrip"
+  let kind = "PouchyTrip"
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: kind, intent: TripIntent.self, provider: TripProvider()) { TripView(entry: $0) }
       .configurationDisplayName("Trip")
@@ -513,7 +518,7 @@ struct TripWidget: Widget {
   }
 }
 @main
-struct PocketFXWidgets: WidgetBundle {
+struct PouchyWidgets: WidgetBundle {
   var body: some Widget {
     RateWidget()
     TripWidget()

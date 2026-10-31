@@ -14,6 +14,7 @@ import { MainTabs } from './src/tabs';
 import { TripEditScreen } from './src/screens/Trips';
 import { ExpenseScreen } from './src/screens/Expense';
 import { ProScreen, StoryScreen } from './src/screens/Premium';
+import { AutoLogScreen } from './src/screens/AutoLog';
 import { Intro } from './src/screens/Intro';
 import { Button, Glass, Icon, Page, T, dropIn, fontFiles, liftOut, useTheme } from './src/ui';
 import { UserError, report, type IssueKind } from './src/errors';
@@ -90,6 +91,7 @@ function AppContent() {
             <Stack.Screen name="ExpenseEdit" component={ExpenseScreen} options={({ navigation: nav }) => ({ title: 'Expense', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
             <Stack.Screen name="Story" component={StoryScreen} options={{ title: 'Trip story' }} />
             <Stack.Screen name="Pro" component={ProScreen} options={({ navigation: nav }) => ({ title: 'Pro', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
+            <Stack.Screen name="AutoLog" component={AutoLogScreen} options={{ title: 'Auto-log' }} />
           </Stack.Navigator>
         </NavigationContainer>}
     <View style={{ position: 'absolute', top: insets.top, left: 0, right: 0, pointerEvents: 'box-none' }}>

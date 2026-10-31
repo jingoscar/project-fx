@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "13B07F861A680F5B00A75B9A"
-               BuildableName = "PocketFX.app"
-               BlueprintName = "PocketFX"
-               ReferencedContainer = "container:PocketFX.xcodeproj">
+               BuildableName = "Pouchy.app"
+               BlueprintName = "Pouchy"
+               ReferencedContainer = "container:Pouchy.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -31,9 +31,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "13B07F861A680F5B00A75B9A"
-            BuildableName = "PocketFX.app"
-            BlueprintName = "PocketFX"
-            ReferencedContainer = "container:PocketFX.xcodeproj">
+            BuildableName = "Pouchy.app"
+            BlueprintName = "Pouchy"
+            ReferencedContainer = "container:Pouchy.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -41,10 +41,10 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "DE1C72C59B71CEBF2AD7A58A"
-               BuildableName = "PocketFXUITests.xctest"
-               BlueprintName = "PocketFXUITests"
-               ReferencedContainer = "container:PocketFX.xcodeproj">
+               BlueprintIdentifier = "6A98F406EC870D1D6FA9C750"
+               BuildableName = "PouchyUITests.xctest"
+               BlueprintName = "PouchyUITests"
+               ReferencedContainer = "container:Pouchy.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -64,9 +64,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "13B07F861A680F5B00A75B9A"
-            BuildableName = "PocketFX.app"
-            BlueprintName = "PocketFX"
-            ReferencedContainer = "container:PocketFX.xcodeproj">
+            BuildableName = "Pouchy.app"
+            BlueprintName = "Pouchy"
+            ReferencedContainer = "container:Pouchy.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -81,9 +81,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "13B07F861A680F5B00A75B9A"
-            BuildableName = "PocketFX.app"
-            BlueprintName = "PocketFX"
-            ReferencedContainer = "container:PocketFX.xcodeproj">
+            BuildableName = "Pouchy.app"
+            BlueprintName = "Pouchy"
+            ReferencedContainer = "container:Pouchy.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

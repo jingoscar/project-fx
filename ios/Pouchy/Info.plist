@@ -9,7 +9,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>PocketFX</string>
+	<string>Pouchy</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -29,14 +29,14 @@
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>pocketfx</string>
-				<string>com.pocketfx.app</string>
+				<string>pouchy</string>
+				<string>com.jwgconsulting.pouchy.app</string>
 			</array>
 		</dict>
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>exp+pocketfx</string>
+				<string>exp+pouchy</string>
 			</array>
 		</dict>
 	</array>
@@ -59,14 +59,20 @@
 	<array>
 		<string>_expo._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Pouchy can use a photo you take as a trip background. Photos stay on your iPhone.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Expo Dev Launcher uses the local network to discover and connect to development servers running on your computer.</string>
-	<key>PocketFXAppGroup</key>
-	<string>group.com.pocketfx.app</string>
-	<key>PocketFXProProduct</key>
-	<string>com.pocketfx.app.pro</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pouchy never records audio. iOS requires this note because the photo picker can also open the camera.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pouchy uses a photo you choose as a trip background. Photos stay on your iPhone.</string>
+	<key>PouchyAppGroup</key>
+	<string>group.com.jwgconsulting.pouchy.app</string>
+	<key>PouchyProProduct</key>
+	<string>com.jwgconsulting.pouchy.app.pro</string>
 	<key>RCTMetroPort</key>
 	<string>$(RCT_METRO_PORT)</string>
 	<key>RCTNewArchEnabled</key>

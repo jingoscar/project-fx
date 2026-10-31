@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'rea
 import type { RouteProp } from '@react-navigation/native';
 import Animated, { Easing, FadeIn, FadeInDown, FadeInUp, FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Decimal from 'decimal.js';
-import { convert, convertBack, digits, localDate, major, money, parseAmount, rateAge, rateSchema, separator, type Currency, type Rate, type Trip } from '../domain';
+import { amount as digitsOnly, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
 import { useModelContext } from '../model';
 import { inputMessage, report } from '../errors';
 import { useRate } from '../hooks';
@@ -22,7 +22,6 @@ const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
 // After a swap each row arrives from where the other one was, so the exchange reads as one motion.
 const arrive = (from: 'above' | 'below', reduced: boolean) => reduced ? FadeIn.duration(180)
   : (from === 'below' ? FadeInDown : FadeInUp).duration(240).easing(easeOut).withInitialValues({ transform: [{ translateY: from === 'below' ? 14 : -14 }] });
-const digitsOnly = (minor: string, currency: Currency) => money(minor, currency).slice(currency.length + 1);
 
 export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) {
   const model = useModelContext();
@@ -115,8 +114,8 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     setSwaps(n => n + 1);
   }
   const sameCurrency = source === target;
-  const rateLine = sameCurrency ? 'Same currency. No FX fee.'
-    : rate ? `1 ${source} = ${new Decimal(rate.value).toSignificantDigits(5).toFixed()} ${target}${fee === '0' ? '' : ` \u00b7 ${swapped ? 'after' : 'incl.'} ${fee}% fee`}${rateAge(rate) > 3 ? ' \u00b7 older rate' : ''}`
+  const rateLine = sameCurrency ? 'Same currency. No conversion fee.'
+    : rate ? `${rateText({ source, home: target, value: rate.value })}${fee === '0' ? '' : ` \u00b7 ${swapped ? 'after' : 'incl.'} ${fee}% fee`}${rateAge(rate) > 3 ? ' \u00b7 older rate' : ''}`
       : message;
   const shown = converted ? digitsOnly(converted, to) : amount && !inputError ? '\u2014' : digitsOnly('0', to);
 
@@ -127,8 +126,8 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
       <Animated.View key={`from${swaps}`} entering={swaps ? arrive('below', reduced) : undefined} style={styles.row}>
         <CurrencyPicker inline label="Convert from" value={from} onChange={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />
         <Animated.View style={[{ flex: 1 }, nudgeStyle]}>
-          <TextInput accessibilityLabel={`Amount in ${from}`} testID="foreign-amount" value={amount} onChangeText={setAmount} placeholder="0" placeholderTextColor={c.muted}
-            keyboardType="decimal-pad" showSoftInputOnFocus={false} maxLength={16} selectionColor={tint}
+          <TextInput accessibilityLabel={`Amount in ${from}`} testID="foreign-amount" value={groupTyped(amount)} onChangeText={text => setAmount(ungroupTyped(text))} placeholder="0" placeholderTextColor={c.muted}
+            keyboardType="decimal-pad" showSoftInputOnFocus={false} maxLength={20} selectionColor={tint}
             style={[styles.amount, { color: c.ink, fontSize: amount.length > 9 ? 28 : 38 }]} />
         </Animated.View>
       </Animated.View>

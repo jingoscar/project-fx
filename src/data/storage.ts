@@ -4,7 +4,7 @@ export type Write = { key: string; value: string | null };
 let ready: ReturnType<typeof openDatabaseAsync> | undefined;
 async function database() {
   if (!ready) ready = (async () => {
-    const db = await openDatabaseAsync('pocketfx.db');
+    const db = await openDatabaseAsync('pouchy.db');
     await db.execAsync('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL); PRAGMA user_version=1;');
     return db;
   })().catch(error => { ready = undefined; throw error; });

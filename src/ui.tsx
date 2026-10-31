@@ -1,10 +1,10 @@
-import React, { useContext, useId, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme,
+import React, { useContext, useEffect, useId, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme,
   type ColorValue, type PressableProps, type StyleProp, type SwitchProps, type TextProps, type TextInputProps, type ViewProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SafeAreaView as ScreenSafeAreaView } from 'react-native-screens/experimental';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Animated, { Easing, FadeIn, FadeInDown, FadeOut, FadeOutUp, FadeInUp, ReduceMotion, cubicBezier, useReducedMotion } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeInDown, FadeOut, FadeOutUp, FadeInUp, ReduceMotion, cubicBezier, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
@@ -157,12 +157,16 @@ export function Card({ style, ...props }: ViewProps) {
 }
 // The lit, coloured surface of the app. Ink by default; a trip passes its destination tint for a gradient and a coloured shadow.
 // The shadow lives on an outer wrapper because the inner surface clips its sheen with overflow: hidden.
-export function Hero({ style, children, tint, ...props }: ViewProps & { tint?: string }) {
+export function Hero({ style, children, tint, image, ...props }: ViewProps & { tint?: string; image?: string }) {
   const { c, s, dark } = useTheme();
   const glow = tint && !dark ? `0 14px 34px ${alpha(tint, 0.3)}` : c.depth;
   return <View style={{ borderRadius: 26, borderCurve: 'continuous', boxShadow: glow }}>
     <View {...props} style={[s.card, s.hero, { backgroundColor: tint ?? c.heroInk, borderColor: c.heroEdge },
       tint && Platform.OS !== 'web' ? { experimental_backgroundImage: `linear-gradient(155deg, ${tint} 0%, ${shade(tint)} 100%)` } : null, style]}>
+      {image && <Image source={{ uri: image }} resizeMode="cover" style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />}
+      {/* A scrim keeps the white type legible over any photo; a missing file just shows the tint underneath. */}
+      {image && <View style={[StyleSheet.absoluteFill, Platform.OS === 'web' ? { backgroundColor: 'rgba(0,0,0,0.45)' }
+        : { experimental_backgroundImage: 'linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.6) 100%)' }]} />}
       <DarkSurface><Sheen strength={tint ? 0.24 : 0.14} />{children}</DarkSurface>
     </View>
   </View>;
@@ -281,6 +285,32 @@ export function Chip({ title, selected, onPress, icon, leading, tint }: { title:
   return <Press onPress={() => { haptic('select'); onPress(); }} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected }}>
     {selected ? <View style={[s.chip, { backgroundColor: tint ?? c.ink }]}>{content}</View> : <Glass interactive style={s.chip}>{content}</Glass>}
   </Press>;
+}
+export function Segmented<V extends string>({ options, value, onChange }: { options: { value: V; title: string }[]; value: V; onChange: (value: V) => void }) {
+  const { c, s, dark } = useTheme();
+  const reduced = useReducedMotion();
+  const [width, setWidth] = useState(0);
+  const index = Math.max(0, options.findIndex(o => o.value === value));
+  const segment = width / options.length;
+  const x = useSharedValue(0);
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!segment) return;
+    x.value = placed.current && !reduced ? withTiming(index * segment, { duration: 240, easing: easeOut }) : index * segment;
+    placed.current = true;
+  }, [index, segment, reduced]);
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  return <View accessibilityRole="tablist" style={{ padding: 3, borderRadius: 20, borderCurve: 'continuous', backgroundColor: c.fill }}>
+    <View style={{ flexDirection: 'row' }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      {!!segment && <Animated.View style={[{ position: 'absolute', top: 0, bottom: 0, width: segment, borderRadius: 17, borderCurve: 'continuous',
+        backgroundColor: dark ? 'rgba(255,255,255,0.16)' : c.solid, boxShadow: dark ? undefined : '0 1px 3px rgba(10,10,12,0.12)' }, thumb]} />}
+      {options.map(o => <Pressable key={o.value} accessibilityRole="tab" accessibilityState={{ selected: o.value === value }}
+        onPress={() => { if (o.value !== value) { haptic('select'); onChange(o.value); } }}
+        style={{ flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <T numberOfLines={1} style={[s.chipText, { fontWeight: o.value === value ? '600' : '500' }]}>{o.title}</T>
+      </Pressable>)}
+    </View>
+  </View>;
 }
 export function Orbit({ height = 120 }: { height?: number }) {
   const stroke = 'rgba(255,255,255,0.55)';

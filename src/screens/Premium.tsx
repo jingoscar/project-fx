@@ -45,17 +45,17 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
   const used = tripCount(model.records);
   useEffect(() => {
     let active = true;
-    if (!travelNative) { setStatus('Purchases are available in the PocketFX iOS build, not this browser or Expo Go.'); return; }
+    if (!travelNative) { setStatus('Purchases are available in the Pouchy iOS build, not this browser or Expo Go.'); return; }
     travelNative.product().then(product => { if (active) { setPrice(product.price); setStatus('One-time purchase. No subscription.'); } })
       .catch(e => { const issue = report(e, 'purchase'); if (active) setStatus(issue ? 'The App Store isn\u2019t reachable right now. Try again later.' : ''); });
     return () => { active = false; };
   }, []);
-  // The particles re-form from "Pro" into the PocketFX mark the moment Pro is active: the one celebratory beat.
-  const shape: ParticleShapeSpec = model.pro ? { kind: 'mark' } : { kind: 'text', text: 'Pro', weight: 'bold' };
+  // The particles re-form from "Pro" into the Pouchy mascot the moment Pro is active: the one celebratory beat.
+  const shape: ParticleShapeSpec = model.pro ? { kind: 'fireworks' } : { kind: 'text', text: 'Pro', weight: 'bold' };
   return <Page><ScreenHeader title="Pro." />
     <Hero style={{ gap: 4 }}>
       <ParticleShape shape={shape} height={150} paused={!focused} />
-      <T style={[s.display, s.white]}>{model.pro ? 'You have\nPocketFX Pro.' : headlines[reason ?? 'default']}</T>
+      <T style={[s.display, s.white]}>{model.pro ? 'You have\nPouchy Pro.' : headlines[reason ?? 'default']}</T>
       <T style={[s.small, { color: 'rgba(255,255,255,0.8)', marginTop: 4 }]}>Buy once. Keep it forever. No subscription.</T>
     </Hero>
     {!model.pro && reason === 'trips' && <Card style={{ gap: 8 }}>
@@ -116,10 +116,10 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
   const missing = expenses.filter(e => e.homeAmount === null).length;
   const byCategory = categories.map(cat => ({ cat, spent: total(expenses.filter(e => e.category === cat)) })).sort((a, b) => new Decimal(b.spent).cmp(a.spent));
   const topShare = new Decimal(sum).gt(0) ? new Decimal(byCategory[0].spent).div(sum).mul(100).toDecimalPlaces(0).toFixed(0) : '0';
-  // One particle stage morphs between chapters: days, currency, top-category share, #1, then the PocketFX mark.
+  // One particle stage morphs between chapters: days, currency, top-category share, #1, then the Pouchy mascot.
   const stage = ([
     { kind: 'text', text: String(days) }, { kind: 'text', text: trip.home }, { kind: 'text', text: `${topShare}%` },
-    { kind: 'text', text: '#1' }, { kind: 'mark' },
+    { kind: 'text', text: '#1' }, { kind: 'fireworks' },
   ] as ParticleShapeSpec[])[chapter];
   const go = (next: number) => { haptic('select'); setChapter(next); };
   const passportLines = mrz({ nation: places[0] ? countries[places[0]].iso3 : 'XXX', document: trip.id.replace(/-/g, '').slice(0, 9),
@@ -153,12 +153,12 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
       <Card style={s.row}><T style={{ flex: 1 }}>Include total on share card</T><Toggle accessibilityLabel="Include total on share card" value={showAmounts} onValueChange={setShowAmounts} /></Card>
       <View ref={card} collapsable={false} style={{ padding: 4 }}>
         {design === 'poster' && <Hero tint={tint} style={{ minHeight: 320, gap: 8 }}>
-          <Label light>PocketFX</Label><T style={[s.display, s.white]}>{trip.name}</T><Orbit />
+          <Label light>Pouchy</Label><T style={[s.display, s.white]}>{trip.name}</T><Orbit />
           <View style={[s.row, { justifyContent: 'flex-start' }]}>{places.slice(0, 5).map(code => <Flag key={code} code={code} size={22} />)}</View>
           <T style={s.white}>{days} trip days. {expenses.length} moments recorded.</T>{showAmounts && <T style={[s.heading, s.white]}>{money(sum, trip.home)}</T>}
         </Hero>}
         {design === 'passport' && <Hero style={{ minHeight: 320, gap: 14 }}>
-          <View style={s.row}><Label light>Passport / PocketFX</Label><Icon name="globe.americas.fill" size={18} color="rgba(255,255,255,0.7)" /></View>
+          <View style={s.row}><Label light>Passport / Pouchy</Label><Icon name="globe.americas.fill" size={18} color="rgba(255,255,255,0.7)" /></View>
           <View style={[s.row, { alignItems: 'flex-start' }]}>
             <View style={{ flex: 1, gap: 6 }}>
               <T style={[s.title, s.white, { fontSize: 26, lineHeight: 34 }]}>{trip.name}</T>
@@ -182,9 +182,9 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
           <View style={s.row}>
             <Stat label="purchases" value={String(expenses.length)} />
             {!!places.length && <Stat label={places.length === 1 ? 'country' : 'countries'} value={String(places.length)} />}
-            {showAmounts && <Stat label="recorded" value={money(sum, trip.home)} />}
+            {showAmounts && <Stat label="recorded" value={money(sum, trip.home, { compact: true })} />}
           </View>
-          <T style={[s.label, { color: tint }]}>PocketFX</T>
+          <T style={[s.label, { color: tint }]}>Pouchy</T>
         </View>}
       </View>
       <T style={s.muted}>Preview above. No merchant names or exact dates are shared. The trip name{places.length ? ' and destinations are' : ' is'} included.</T>
@@ -197,7 +197,7 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
     </>}
     <Button secondary title="Export this trip as CSV" icon="tablecells" onPress={() => void model.attempt(async () => {
       if (!model.pro) throw new UserError('Pro is required.');
-      await shareTextFile(`pocketfx-${trip.id}.csv`, csv(trip, expenses), 'text/csv');
+      await shareTextFile(`pouchy-${trip.id}.csv`, csv(trip, expenses), 'text/csv');
     })} />
   </Page>;
 }

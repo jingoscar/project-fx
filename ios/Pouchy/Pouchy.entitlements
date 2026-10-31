@@ -8,7 +8,7 @@
     </array>
     <key>com.apple.security.application-groups</key>
     <array>
-      <string>group.com.pocketfx.app</string>
+      <string>group.com.jwgconsulting.pouchy.app</string>
     </array>
   </dict>
 </plist>

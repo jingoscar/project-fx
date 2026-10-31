@@ -13,10 +13,14 @@ type TravelNative = {
   purchase(): Promise<'purchased' | 'pending' | 'cancelled' | 'unavailable'>;
   restore(): Promise<boolean>;
   writeWidget(json: string): Promise<void>;
+  readInbox(): Promise<{ id: string; json: string }[]>;
+  clearInbox(ids: string[]): Promise<void>;
+  setAutoLog(on: boolean): Promise<void>;
+  requestNotifications(): Promise<boolean>;
   addListener(event: 'entitlementChanged', listener: (event: { active: boolean }) => void): EventSubscription;
 };
 export const travelNative = requireOptionalNativeModule<TravelNative>('TravelNative');
 export function requireTravelNative() {
-  if (!travelNative) throw new Error('This feature requires the PocketFX iOS development build, not the browser or Expo Go.');
+  if (!travelNative) throw new Error('This feature requires the Pouchy iOS development build, not the browser or Expo Go.');
   return travelNative;
 }

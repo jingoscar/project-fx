@@ -2,11 +2,11 @@ export type Write = { key: string; value: string | null };
 let ready: Promise<IDBDatabase> | undefined;
 function database() {
   if (!ready) ready = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('pocketfx', 1);
+    const request = indexedDB.open('pouchy', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('entries', { keyPath: 'key' });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('Close other PocketFX tabs to update storage.'));
+    request.onblocked = () => reject(new Error('Close other Pouchy tabs to update storage.'));
   }).catch(error => { ready = undefined; throw error; });
   return ready;
 }

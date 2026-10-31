@@ -1,14 +1,14 @@
-# PocketFX: product, experience, and architecture blueprint
+# Pouchy: product, experience, and architecture blueprint
 
 ## 1. Deliverable and boundaries
 
-**Current assignment: implementation authorized. Product name is PocketFX (user-directed).**
+**Current assignment: implementation authorized. Product name is Pouchy (user-directed).**
 
 The repository now contains the React Native/Expo app, owned iOS app/widget targets, local persistence, Supabase migration/deletion function, StoreKit module and tests. No hosted backend, paid product, signing identity or App Store submission has been created. The remainder of this document records the design baseline; current setup and release limitations are maintained in the repository README.
 
 The companion artifact is `files/app-concept.html`, an original, self-contained clickable design prototype. Open it in the Browser canvas or a browser. It uses illustrative rates, fictitious Japan-trip records, and in-memory interactions that reset on reload. It is not React Native, a native widget, an authenticated service, or an App Store build.
 
-**Product name:** PocketFX, explicitly selected by the user. Trademark, domain, and App Store availability are not checked. **Positioning:** "New places. Familiar prices." A fast price translator, a reliable trip spending log, and a personal end-of-trip keepsake.
+**Product name:** Pouchy, explicitly selected by the user. Trademark, domain, and App Store availability are not checked. **Positioning:** "New places. Familiar prices." A fast price translator, a reliable trip spending log, and a personal end-of-trip keepsake.
 
 ## 2. What is confirmed
 
@@ -271,7 +271,7 @@ tests/                 domain, integration and app journeys
 - SwiftUI widget runs without the React Native runtime. App writes an atomic, schema-versioned snapshot in an App Group; widget reads only that snapshot.
 - Publish snapshots after local save/delete, rate change, selected-trip change, successful sync and privacy change. Request a timeline reload, but never promise immediate system refresh.
 - Small: selected pair, familiar sample amount, converted amount, observation date, tap target. Medium: the same plus optional active-trip spend.
-- Example route shape: `pocketfx://convert?trip=<uuid>&source=JPY`. Scheme is provisional pending app identity. Validate the route and local trip access; never encode credentials or expense notes. Unknown/deleted-trip links open a safe converter with an explanation.
+- Example route shape: `pouchy://convert?trip=<uuid>&source=JPY`. Scheme is provisional pending app identity. Validate the route and local trip access; never encode credentials or expense notes. Unknown/deleted-trip links open a safe converter with an explanation.
 - Cold and warm links focus the amount input. A link must never save an expense. If an unsaved in-app form exists, protect the draft.
 - Default to hidden spend; no merchant/note in widget payload. Clear/redact the shared snapshot immediately on sign-out/account deletion and request reload. Disclose that previously rendered system snapshots may remain until iOS refreshes them.
 - Do not fetch live rates from each widget timeline in MVP. The widget says when its rate was observed and can explicitly direct users to open the app to refresh.

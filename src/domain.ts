@@ -39,16 +39,20 @@ export const tripSchema = z.object({
   currencies: z.array(currencySchema).max(currencyCodes.length).default([]),
   countries: z.array(countrySchema).max(60).default([]),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+  // File name of an on-device photo; the image itself never syncs.
+  background: z.string().regex(/^[\w-]+\.(jpe?g|png|heic)$/).optional(),
   // Pro: optional per-category budgets in the trip's home currency (minor units).
   budgets: z.partialRecord(categorySchema, minorSchema).default({}),
 }).refine(t => t.end >= t.start, 'End date must be on or after the start date.');
 export type Trip = z.infer<typeof tripSchema>;
 export const expenseSchema = z.object({
-  ...common, kind: z.literal('expense'), tripId: z.string().uuid(),
+  // null = the Everyday ledger, valued in the preferred home currency.
+  ...common, kind: z.literal('expense'), tripId: z.string().uuid().nullable(),
   amount: minorSchema, currency: currencySchema, homeAmount: minorSchema.nullable(),
   rate: rateSchema.nullable(), fee: z.string().refine(v => /^\d+(\.\d+)?$/.test(v) && new Decimal(v).gte(0) && new Decimal(v).lte(25)),
   actual: z.boolean(), category: categorySchema, name: z.string().max(80), note: z.string().max(500),
   date: dateSchema, occurredAt: z.string().datetime(), timezone: z.string().max(100),
+  source: z.enum(['manual', 'wallet']).default('manual'), review: z.boolean().default(false),
 });
 export type Expense = z.infer<typeof expenseSchema>;
 export const recordSchema = z.union([tripSchema, expenseSchema]);
@@ -60,6 +64,9 @@ export const prefsSchema = z.object({
   favorites: z.array(currencySchema).default(['SGD', 'JPY', 'USD', 'EUR']),
   lastCategory: categorySchema.default('Other'),
   stamped: z.array(z.string()).default([]),
+  ledger: z.enum(['trip', 'everyday']).default('trip'),
+  autoLog: z.boolean().default(false),
+  merchantCategories: z.record(z.string(), categorySchema).default({}),
 });
 export type Preferences = z.infer<typeof prefsSchema>;
 
@@ -111,12 +118,45 @@ export function parseAmount(input: string, currency: Currency, locale?: string) 
 export function major(minor: string, currency: Currency) {
   return new Decimal(minor).div(new Decimal(10).pow(digits(currency))).toFixed(digits(currency));
 }
-export function money(minor: string, currency: Currency) {
-  // Keep the amount decimal-exact; formatting never converts the ledger to a float.
-  const [whole, fraction] = major(minor, currency).split('.');
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${currency} ${grouped}${fraction === undefined ? '' : `.${fraction}`}`;
+export function money(minor: string, currency: Currency, options: FormatOptions = {}) {
+  return `${currency} ${amount(minor, currency, options)}`;
 }
+type FormatOptions = { compact?: boolean; locale?: string };
+const formats = new Map<string, Intl.NumberFormat>();
+function numberFormat(locale: string | undefined, options: Intl.NumberFormatOptions) {
+  const key = `${locale ?? ''}${JSON.stringify(options)}`;
+  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(locale, options));
+  return formats.get(key)!;
+}
+// The digits come from the exact decimal string; Intl only supplies the device's grouping and decimal mark.
+export function amount(minor: string, currency: Currency, { compact = false, locale }: FormatOptions = {}) {
+  const exact = major(minor, currency);
+  const size = Math.abs(Number(exact));
+  if (compact && size >= 10000) {
+    const [scale, suffix] = size >= 999_950_000 ? [1e9, 'B'] : size >= 999_950 ? [1e6, 'M'] : [1e3, 'K'];
+    return `${numberFormat(locale, { maximumFractionDigits: 1 }).format(Number(exact) / scale)}${suffix}`;
+  }
+  const [whole, fraction] = exact.split('.');
+  // shortcut: whole parts past 2^53 skip locale grouping; unreachable for 12-digit typed amounts and realistic totals.
+  const grouped = Number.isSafeInteger(Number(whole)) ? numberFormat(locale, { maximumFractionDigits: 0 }).format(Number(whole)) : whole;
+  return fraction === undefined ? grouped : `${grouped}${separator(locale)}${fraction}`;
+}
+export function rateText(rate: Pick<Rate, 'source' | 'home' | 'value'>, locale?: string) {
+  return `1 ${rate.source} = ${numberFormat(locale, { maximumSignificantDigits: 5 }).format(Number(rate.value))} ${rate.home}`;
+}
+// Groups the whole part of a typed amount for display; the decimal mark and fraction stay exactly as typed.
+export function groupTyped(input: string, locale?: string) {
+  const decimal = separator(locale);
+  const [whole, ...rest] = input.split(decimal);
+  const grouped = /^\d{1,15}$/.test(whole) ? latin(numberFormat(locale, { maximumFractionDigits: 0 }).format(Number(whole))) : whole;
+  return rest.length ? `${grouped}${decimal}${rest.join(decimal)}` : grouped;
+}
+export function ungroupTyped(input: string, locale?: string) {
+  const decimal = separator(locale);
+  return [...latin(input)].filter(ch => /\d/.test(ch) || ch === decimal).join('');
+}
+// The keypad types 0-9, so displayed input keeps Latin digits even where the locale writes Arabic-Indic ones.
+const latin = (text: string) => text.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, d => String(d.charCodeAt(0) & 0xf));
 export function convert(minor: string, currency: Currency, home: Currency, rate: Rate | null, fee: string) {
   if (currency === home) return minor;
   if (!rate || rate.source !== currency || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
@@ -229,7 +269,7 @@ export function mrz({ nation, document, issued, expires, personal }: { nation: s
   const extraPart = extra + mrzCheck(extra);
   const nationCode = mrzField(nation, 3);
   return [
-    `P<${nationCode}POCKETFX<<TRAVELLER`.padEnd(44, '<'),
+    `P<${nationCode}POUCHY<<TRAVELLER`.padEnd(44, '<'),
     `${docPart}${nationCode}${bornPart}<${untilPart}${extraPart}${mrzCheck(docPart + bornPart + untilPart + extraPart)}`,
   ];
 }
@@ -243,7 +283,7 @@ export function csv(trip: Trip, expenses: Expense[]) {
 }
 export function parseLink(url: string): { screen: 'convert' | 'trip'; trip: string | null; source: Currency | null } | null {
   const parsed = new URL(url);
-  if (parsed.protocol !== 'pocketfx:' || (parsed.hostname !== 'convert' && parsed.hostname !== 'trip')) return null;
+  if (parsed.protocol !== 'pouchy:' || (parsed.hostname !== 'convert' && parsed.hostname !== 'trip')) return null;
   const trip = z.string().uuid().safeParse(parsed.searchParams.get('trip'));
   const source = currencySchema.safeParse(parsed.searchParams.get('source'));
   return { screen: parsed.hostname, trip: trip.success ? trip.data : null, source: source.success ? source.data : null };

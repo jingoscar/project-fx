@@ -15,7 +15,7 @@ const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 export const accountConfigured = Boolean(url && key && Platform.OS === 'ios');
 let client: SupabaseClient | undefined;
 export function supabase() {
-  if (!accountConfigured) throw new UserError('Sync isn\u2019t available in this build of PocketFX.');
+  if (!accountConfigured) throw new UserError('Sync isn\u2019t available in this build of Pouchy.');
   if (!client) client = createClient(url!, key!, { auth: {
     storage: {
       getItem: k => SecureStore.getItemAsync(k),

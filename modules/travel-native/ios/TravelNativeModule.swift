@@ -1,11 +1,21 @@
 import ExpoModulesCore
 import StoreKit
+import UserNotifications
 import WidgetKit
 
 public class TravelNativeModule: Module {
   private var updates: Task<Void, Never>?
   private var productID: String {
-    Bundle.main.object(forInfoDictionaryKey: "PocketFXProProduct") as? String ?? ""
+    Bundle.main.object(forInfoDictionaryKey: "PouchyProProduct") as? String ?? ""
+  }
+  private var group: String? {
+    Bundle.main.object(forInfoDictionaryKey: "PouchyAppGroup") as? String
+  }
+  private func container() throws -> URL {
+    guard let group, let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+      throw NSError(domain: "PouchyWidget", code: 1, userInfo: [NSLocalizedDescriptionKey: "The App Group is not available. Check iOS signing and entitlements."])
+    }
+    return directory
   }
 
   public func definition() -> ModuleDefinition {
@@ -26,18 +36,18 @@ public class TravelNativeModule: Module {
     AsyncFunction("entitled") { () async -> Bool in await self.hasEntitlement() }
     AsyncFunction("product") { () async throws -> [String: String] in
       guard let product = try await Product.products(for: [self.productID]).first else {
-        throw NSError(domain: "PocketFXStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Pro is not available from the App Store yet."])
+        throw NSError(domain: "PouchyStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Pro is not available from the App Store yet."])
       }
       return ["id": product.id, "price": product.displayPrice, "name": product.displayName]
     }
     AsyncFunction("purchase") { () async throws -> String in
       guard let product = try await Product.products(for: [self.productID]).first else {
-        throw NSError(domain: "PocketFXStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Pro is unavailable. Please try again later."])
+        throw NSError(domain: "PouchyStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Pro is unavailable. Please try again later."])
       }
       switch try await product.purchase() {
       case .success(let result):
         guard case .verified(let transaction) = result else {
-          throw NSError(domain: "PocketFXStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "Apple could not verify this purchase."])
+          throw NSError(domain: "PouchyStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "Apple could not verify this purchase."])
         }
         let active = await self.hasEntitlement()
         self.sendEvent("entitlementChanged", ["active": active])
@@ -55,14 +65,29 @@ public class TravelNativeModule: Module {
       return active
     }
     AsyncFunction("writeWidget") { (json: String) throws in
-      guard let group = Bundle.main.object(forInfoDictionaryKey: "PocketFXAppGroup") as? String,
-            let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
-        throw NSError(domain: "PocketFXWidget", code: 1, userInfo: [NSLocalizedDescriptionKey: "The App Group is not available. Check iOS signing and entitlements."])
-      }
       let data = Data(json.utf8)
       _ = try JSONSerialization.jsonObject(with: data)
-      try data.write(to: directory.appendingPathComponent("widget.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      try data.write(to: self.container().appendingPathComponent("widget.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       WidgetCenter.shared.reloadAllTimelines()
+    }
+    AsyncFunction("readInbox") { () throws -> [[String: String]] in
+      let inbox = try self.container().appendingPathComponent("inbox", isDirectory: true)
+      let files = (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? []
+      return files.filter { $0.pathExtension == "json" }.map {
+        ["id": $0.deletingPathExtension().lastPathComponent, "json": (try? String(contentsOf: $0, encoding: .utf8)) ?? ""]
+      }
+    }
+    AsyncFunction("clearInbox") { (ids: [String]) throws in
+      let inbox = try self.container().appendingPathComponent("inbox", isDirectory: true)
+      for id in ids where id.range(of: "^[0-9a-f-]{36}$", options: .regularExpression) != nil {
+        try? FileManager.default.removeItem(at: inbox.appendingPathComponent("\(id).json"))
+      }
+    }
+    AsyncFunction("setAutoLog") { (on: Bool) in
+      if let group = self.group { UserDefaults(suiteName: group)?.set(on, forKey: "autoLog") }
+    }
+    AsyncFunction("requestNotifications") { () async throws -> Bool in
+      try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
   }
   private func hasEntitlement() async -> Bool {

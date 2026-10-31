@@ -13,11 +13,12 @@ import { CurrencyPicker } from '../components/CurrencyPicker';
 import { DarkSurface, EASE_OUT, Icon, Press, ProTag, T, enter, fonts, haptic } from '../ui';
 
 const INK = '#0A0A0C';
+const GOLD = '#F2B53A';
 const rr = (x: number, y: number, w: number, h: number, r: number) =>
   `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}` +
   `H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
 const glyphs: ParticleShapeSpec[] = [
-  { kind: 'mark' },
+  { kind: 'text', text: 'Convert.', weight: 'bold' },
   { kind: 'text', text: '\u00a5\u20ac$', weight: 'bold', tracking: -0.02 },
   { kind: 'path', evenOdd: true, d: `${rr(10, 60, 180, 130, 22)}M70 60V40Q70 24 86 24H114Q130 24 130 40V60H116V42Q116 38 112 38H88Q84 38 84 42V60Z${rr(50, 74, 12, 102, 6)}${rr(138, 74, 12, 102, 6)}` },
   { kind: 'path', d: [unclaimedLand, ...countryCodes.map(code => countries[code].path ?? '')].join('') },
@@ -26,7 +27,7 @@ const glyphs: ParticleShapeSpec[] = [
     'M100 125A15 15 0 0 1 108 152.7L112 180H88L92 152.7A15 15 0 0 1 100 125Z' },
 ];
 const slides: { eyebrow: string; title: string; body: string; pro?: boolean }[] = [
-  { eyebrow: 'Welcome to PocketFX', title: 'New places.\nFamiliar prices.', body: 'A calm currency companion for every trip.' },
+  { eyebrow: 'Welcome to Pouchy', title: 'New places.\nFamiliar prices.', body: 'Your little travel buddy for prices abroad and every trip expense.' },
   { eyebrow: 'Convert', title: 'The price on the tag,\nin your money.', body: 'Type it once and see it at the daily reference rate, with your card fee if you add one.' },
   { eyebrow: 'Trips', title: 'Every purchase,\nin one place.', body: 'Log as you go, set a budget, and always know what\u2019s left.' },
   { eyebrow: 'Passport', title: 'Watch your world\nfill in.', body: 'Every country you visit lights up on your map.', pro: true },
@@ -80,7 +81,8 @@ function Stage() {
     <Animated.View entering={FadeIn.duration(700)} style={[StyleSheet.absoluteFill, styles.stage]} />
     {width > 0 && <>
       <View style={{ position: 'absolute', top: stageTop, left: 0, right: 0, height: stage, pointerEvents: 'none' }}>
-        <ParticleShape shape={shapes[page]} height={stage} interactive={false} accessibilityLabel={page === 0 ? 'PocketFX logo' : undefined} />
+        <ParticleShape shape={shapes[page]} height={stage} interactive={false} density={1.5} maxParticles={3600}
+          {...(page === 0 ? { color: GOLD, accessibilityLabel: 'Convert.' } : {})} />
       </View>
       <Animated.ScrollView ref={scroller} horizontal pagingEnabled bounces showsHorizontalScrollIndicator={false} onScroll={onScroll} scrollEventThrottle={16}
         decelerationRate="fast" keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>

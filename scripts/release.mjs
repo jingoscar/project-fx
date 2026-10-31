@@ -4,9 +4,9 @@
 //   node scripts/release.mjs bump [n]   raise the build number (or set it to n) in the app AND widget together
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
-const files = { app: 'ios/PocketFX/Info.plist', widget: 'ios/PocketFXWidget/Info.plist' };
-const project = 'ios/PocketFX.xcodeproj/project.pbxproj';
-const privacy = 'ios/PocketFX/PrivacyInfo.xcprivacy';
+const files = { app: 'ios/Pouchy/Info.plist', widget: 'ios/PouchyWidget/Info.plist' };
+const project = 'ios/Pouchy.xcodeproj/project.pbxproj';
+const privacy = 'ios/Pouchy/PrivacyInfo.xcprivacy';
 const read = path => readFileSync(path, 'utf8');
 const plistValue = (text, key) => text.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`))?.[1];
 const setPlist = (text, key, value) => text.replace(new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`), `$1${value}$2`);
@@ -53,7 +53,7 @@ function check() {
     if (!e[key]) notes.push(`${key} is empty: fine for TestFlight, required before App Store submission (host site/ and set it).`);
     else if (!e[key].startsWith('https://')) problems.push(`${key} must start with https://.`);
   }
-  console.log(`PocketFX ${v.app.version} (${v.app.build}) · team ${teams.join(', ')}`);
+  console.log(`Pouchy ${v.app.version} (${v.app.build}) · team ${teams.join(', ')}`);
   notes.forEach(n => console.log(`note: ${n}`));
   problems.forEach(p => console.error(`fail: ${p}`));
   if (problems.length) process.exit(1);

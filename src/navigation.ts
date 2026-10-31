@@ -9,6 +9,7 @@ export type Routes = {
   ExpenseEdit: { id?: string; amount?: string; currency?: Currency; rate?: Rate | null };
   Story: { tripId: string };
   Pro: { reason?: ProReason } | undefined;
+  AutoLog: undefined;
 };
 export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi';
 export const navigation = createNavigationContainerRef<Routes>();

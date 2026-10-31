@@ -9,9 +9,9 @@ export const fontFiles: Record<FontWeight, number> = {
   bold: require('../../assets/fonts/Poppins-Bold.ttf'),
 };
 
-// What the particles should form. `mark` is the PocketFX app icon ("FX" + dot); text uses the bundled Poppins.
+// What the particles should form. `fireworks` is the celebration burst; text uses the bundled Poppins.
 export type ParticleShapeSpec =
-  | { kind: 'mark' }
+  | { kind: 'fireworks' }
   | { kind: 'text'; text: string; weight?: FontWeight; tracking?: number }
   | { kind: 'path'; d: string; evenOdd?: boolean };
 export interface ParticleTints {
@@ -27,7 +27,7 @@ interface Bounds { left: number; top: number; right: number; bottom: number }
 interface Part { draw: (canvas: SkCanvas) => void; bounds: Bounds; color: string; scatterColor: string }
 
 export const weightOf = (spec: ParticleShapeSpec): FontWeight | null =>
-  spec.kind === 'mark' ? 'semibold' : spec.kind === 'text' ? spec.weight ?? 'bold' : null;
+  spec.kind === 'text' ? spec.weight ?? 'bold' : null;
 
 const paint = () => { const p = Skia.Paint(); p.setColor(Skia.Color('white')); p.setAntiAlias(true); return p; };
 // Text is drawn glyph by glyph so tracking works the same on iOS and web (Skia web has no text-to-path).
@@ -46,14 +46,25 @@ function textPart(text: string, typeface: SkTypeface, size: number, tracking: nu
     },
   };
 }
-// Mirrors scripts/generate-icon.swift: Poppins SemiBold 450 with -25 tracking on a 1024 canvas, plus the 100pt dot.
-function markParts(typeface: SkTypeface, tints: ParticleTints): Part[] {
-  const width = textPart('FX', typeface, 450, -25, 0, 0).width;
-  const letters = textPart('FX', typeface, 450, -25, (1024 - width) / 2, 1024 - 330);
-  const [cx, cy, r] = [820, 1024 - 810, 50];
+const ellipse = (cx: number, cy: number, rx: number, ry: number) =>
+  `M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z`;
+// One burst of tapered rays tipped with sparks, around a bright core.
+function burst(cx: number, cy: number, r: number, rays: number) {
+  let d = ellipse(cx, cy, r * 0.1, r * 0.1);
+  for (let i = 0; i < rays; i++) {
+    const [x, y] = [Math.cos((i / rays) * Math.PI * 2), Math.sin((i / rays) * Math.PI * 2)];
+    const at = (dist: number, side: number) => `${cx + x * dist - y * side} ${cy + y * dist + x * side}`;
+    const [inner, outer, w] = [r * 0.28, r * 0.8, r * 0.07];
+    d += `M${at(inner, w)}L${at(outer, w * 0.3)}L${at(outer, -w * 0.3)}L${at(inner, -w)}Z${ellipse(cx + x * r * 0.94, cy + y * r * 0.94, r * 0.05, r * 0.05)}`;
+  }
+  return d;
+}
+// A big white burst with smaller brand-blue ones around it, on a 300x240 grid. Earlier parts own overlapping pixels.
+function fireworksParts(tints: ParticleTints): Part[] {
+  const path = (d: string) => Skia.Path.MakeFromSVGString(d)!;
   return [
-    { ...letters, color: tints.color, scatterColor: tints.scatterColor },
-    { draw: canvas => canvas.drawCircle(cx, cy, r, paint()), bounds: { left: cx - r, top: cy - r, right: cx + r, bottom: cy + r }, color: tints.accentColor, scatterColor: tints.accentScatterColor },
+    { ...pathPart(path(burst(48, 52, 44, 10) + burst(256, 70, 40, 10) + burst(246, 200, 26, 8)), tints), color: tints.accentColor, scatterColor: tints.accentScatterColor },
+    pathPart(path(burst(150, 118, 100, 16)), tints),
   ];
 }
 function pathPart(path: SkPath, tints: ParticleTints): Part {
@@ -67,8 +78,8 @@ export function buildParts(spec: ParticleShapeSpec, typeface: SkTypeface | null,
     if (spec.evenOdd) path.setFillType(FillType.EvenOdd);
     return [pathPart(path, tints)];
   }
+  if (spec.kind === 'fireworks') return fireworksParts(tints);
   if (!typeface) return [];
-  if (spec.kind === 'mark') return markParts(typeface, tints);
   if (!spec.text.trim()) return [];
   const part = textPart(spec.text, typeface, 200, (spec.tracking ?? 0) * 200, 0, 0);
   return [{ ...part, color: tints.color, scatterColor: tints.scatterColor }];
