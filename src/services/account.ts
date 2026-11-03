@@ -5,7 +5,7 @@ import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import { z } from 'zod';
 import { recordSchema } from '../domain';
-import { exclusive, operationSchema } from '../data/repository';
+import { exclusive, importGuest, operationSchema } from '../data/repository';
 import { readPrefix, writeAtomic, type Write } from '../data/storage';
 import { UserError } from '../errors';
 
@@ -15,7 +15,7 @@ const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 export const accountConfigured = Boolean(url && key && Platform.OS === 'ios');
 let client: SupabaseClient | undefined;
 export function supabase() {
-  if (!accountConfigured) throw new UserError('Sync isn\u2019t available in this build of PocketFX.');
+  if (!accountConfigured) throw new UserError('Sync isn\u2019t available in this build of Pouchy.');
   if (!client) client = createClient(url!, key!, { auth: {
     storage: {
       getItem: k => SecureStore.getItemAsync(k),
@@ -33,6 +33,7 @@ export async function signIn() {
   const { data, error } = await supabase().auth.signInWithIdToken({ provider: 'apple', token: credential.identityToken, nonce });
   if (error) throw error;
   if (!data.user) throw new UserError('Sign-in didn\u2019t finish. Please try again.');
+  await importGuest(data.user.id);
   return data.user.id;
 }
 export async function deleteAccount() {
@@ -41,7 +42,15 @@ export async function deleteAccount() {
   const { error } = await supabase().functions.invoke('delete-account', {
     body: { code: credential.authorizationCode, identityToken: credential.identityToken },
   });
-  if (error) throw error;
+  if (error) {
+    const status = (error as { context?: { status?: number } }).context?.status;
+    if (status === 503) throw new UserError('Account deletion isn\u2019t switched on yet. Nothing was deleted. Contact support to remove your data.');
+    if (status === 403) throw new UserError('Use the same Apple ID you signed in to Pouchy with. Nothing was deleted.');
+    // The function's own messages are written for people ("Apple could not revoke access. Retry deletion."); anything else stays generic.
+    const body = await (error as { context?: Response }).context?.json?.().catch(() => null);
+    if (typeof body?.error === 'string' && /^(Apple|Account deletion)/.test(body.error)) throw new UserError(`${body.error} Nothing was deleted.`);
+    throw error;
+  }
   await supabase().auth.signOut({ scope: 'local' });
 }
 const feedSchema = z.object({

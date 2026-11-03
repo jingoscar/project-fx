@@ -1,7 +1,6 @@
 import React from 'react';
 import { Pressable, View } from 'react-native';
-import Decimal from 'decimal.js';
-import type { Currency, Rate } from '../domain';
+import { rateText, type Currency, type Rate } from '../domain';
 import { useModelContext } from '../model';
 import { useRate } from '../hooks';
 import { navigation } from '../navigation';
@@ -12,12 +11,12 @@ export function useActivePair() {
   const model = useModelContext();
   const trip = model.records.find(r => r.kind === 'trip' && r.id === model.preferences.activeTrip && !r.deleted);
   const home = trip?.kind === 'trip' ? trip.home : model.preferences.home;
-  const source = model.preferences.source;
+  const source = model.preferences.source ?? home;
   return { source, home, ...useRate(source, home) };
 }
 export function RatePill({ source, home, rate, message, compact = false }: { source: Currency; home: Currency; rate: Rate | null; message: string; compact?: boolean }) {
   const { s } = useTheme();
-  const quote = source === home ? `${home} is your home currency` : rate ? `1 ${source} = ${new Decimal(rate.value).toSignificantDigits(5).toFixed()} ${home}` : `${source} \u2192 ${home}`;
+  const quote = source === home ? `${home} is your home currency` : rate ? rateText({ source, home, value: rate.value }) : `${source} \u2192 ${home}`;
   const detail = rate && source !== home ? `${rate.provider} \u00b7 ${rate.date}` : message;
   return <Pressable accessibilityRole="button" accessibilityLabel={`${quote}. ${detail}`} onPress={() => { haptic('select'); navigation.navigate('Main', { screen: 'Convert' }); }}
     style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: compact ? 10 : 14 }}>

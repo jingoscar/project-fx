@@ -1,10 +1,10 @@
 Pod::Spec.new do |s|
   s.name = 'TravelNative'
   s.version = '1.0.0'
-  s.summary = 'PocketFX widget and verified StoreKit integration'
+  s.summary = 'Pouchy widget and verified StoreKit integration'
   s.description = s.summary
   s.license = { :type => 'Proprietary' }
-  s.author = 'PocketFX'
+  s.author = 'Pouchy'
   s.homepage = 'https://github.com/jingoscar/project-fx'
   s.platforms = { :ios => '17.0' }
   s.source = { :git => '' }

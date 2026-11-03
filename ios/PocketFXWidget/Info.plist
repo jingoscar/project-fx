@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>PocketFX</string>
+	<string>Pouchy</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,7 +22,7 @@
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
 	<key>PocketFXAppGroup</key>
-	<string>group.com.pocketfx.app</string>
+	<string>group.com.jwgconsulting.pouchy.app</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIAppFonts</key>

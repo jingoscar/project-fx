@@ -7,10 +7,10 @@ function Fallback({ issue, onRetry }: { issue: Issue; onRetry: () => void }) {
   const { s } = useTheme();
   return <View style={{ flex: 1 }} testID="error-fallback">
     <Page>
-      <T style={[s.label, { marginTop: 8 }]}>PocketFX</T>
+      <T style={[s.label, { marginTop: 8 }]}>Pouchy</T>
       <Hero><Orbit height={150} /><T style={[s.title, s.white]}>That didn{'\u2019'}t{'\n'}go to plan.</T></Hero>
-      <T accessibilityRole="alert" style={s.muted}>PocketFX hit a snag, and your saved trips and expenses stay on this device. Reload to carry on.</T>
-      <Button title="Reload PocketFX" icon="arrow.clockwise" onPress={onRetry} />
+      <T accessibilityRole="alert" style={s.muted}>Pouchy hit a snag, and your saved trips and expenses stay on this device. Reload to carry on.</T>
+      <Button title="Reload Pouchy" icon="arrow.clockwise" onPress={onRetry} />
       <T style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>Reference {issue.code}</T>
     </Page>
   </View>;

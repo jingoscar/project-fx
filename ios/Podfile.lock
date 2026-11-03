@@ -182,6 +182,8 @@ PODS:
     - ExpoModulesCore
   - ExpoAsset (57.0.19):
     - ExpoModulesCore
+  - ExpoBlur (57.0.3):
+    - ExpoModulesCore
   - ExpoCrypto (57.0.3):
     - ExpoModulesCore
   - ExpoDomWebView (57.0.1):
@@ -193,6 +195,8 @@ PODS:
   - ExpoGlassEffect (57.0.4):
     - ExpoModulesCore
   - ExpoHaptics (57.0.3):
+    - ExpoModulesCore
+  - ExpoImagePicker (57.0.20):
     - ExpoModulesCore
   - ExpoKeepAwake (57.0.2):
     - ExpoModulesCore
@@ -230,6 +234,8 @@ PODS:
   - ExpoModulesWorklets (57.0.21):
     - ExpoModulesCore
     - ExpoModulesJSI
+  - ExpoPrint (57.0.2):
+    - ExpoModulesCore
   - ExpoSecureStore (57.0.4):
     - ExpoModulesCore
   - ExpoSharing (57.0.22):
@@ -2500,18 +2506,21 @@ DEPENDENCIES:
   - expo-dev-menu-interface (from `../node_modules/expo-dev-menu-interface/ios`)
   - ExpoAppleAuthentication (from `../node_modules/expo-apple-authentication/ios`)
   - ExpoAsset (from `../node_modules/expo-asset/ios`)
+  - ExpoBlur (from `../node_modules/expo-blur/ios`)
   - ExpoCrypto (from `../node_modules/expo-crypto/ios`)
   - "ExpoDomWebView (from `../node_modules/@expo/dom-webview/ios`)"
   - ExpoFileSystem (from `../node_modules/expo-file-system/ios`)
   - ExpoFont (from `../node_modules/expo-font/ios`)
   - ExpoGlassEffect (from `../node_modules/expo-glass-effect/ios`)
   - ExpoHaptics (from `../node_modules/expo-haptics/ios`)
+  - ExpoImagePicker (from `../node_modules/expo-image-picker/ios`)
   - ExpoKeepAwake (from `../node_modules/expo-keep-awake/ios`)
   - ExpoLinking (from `../node_modules/expo-linking/ios`)
   - "ExpoLogBox (from `../node_modules/@expo/log-box`)"
   - ExpoModulesCore (from `../node_modules/expo-modules-core`)
   - ExpoModulesJSI (from `../node_modules/expo-modules-jsi/apple`)
   - ExpoModulesWorklets (from `../node_modules/expo-modules-core`)
+  - ExpoPrint (from `../node_modules/expo-print/ios`)
   - ExpoSecureStore (from `../node_modules/expo-secure-store/ios`)
   - ExpoSharing (from `../node_modules/expo-sharing/ios`)
   - ExpoSQLite (from `../node_modules/expo-sqlite/ios`)
@@ -2625,6 +2634,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/expo-apple-authentication/ios"
   ExpoAsset:
     :path: "../node_modules/expo-asset/ios"
+  ExpoBlur:
+    :path: "../node_modules/expo-blur/ios"
   ExpoCrypto:
     :path: "../node_modules/expo-crypto/ios"
   ExpoDomWebView:
@@ -2637,6 +2648,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/expo-glass-effect/ios"
   ExpoHaptics:
     :path: "../node_modules/expo-haptics/ios"
+  ExpoImagePicker:
+    :path: "../node_modules/expo-image-picker/ios"
   ExpoKeepAwake:
     :path: "../node_modules/expo-keep-awake/ios"
   ExpoLinking:
@@ -2649,6 +2662,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/expo-modules-jsi/apple"
   ExpoModulesWorklets:
     :path: "../node_modules/expo-modules-core"
+  ExpoPrint:
+    :path: "../node_modules/expo-print/ios"
   ExpoSecureStore:
     :path: "../node_modules/expo-secure-store/ios"
   ExpoSharing:
@@ -2842,18 +2857,21 @@ SPEC CHECKSUMS:
   expo-dev-menu-interface: 7a59e803916fbfd1b96c75ff91ea8dddac7e722f
   ExpoAppleAuthentication: 3f757cf93eb59c5f8390ef7e45663ba095e1e4b0
   ExpoAsset: dde4ad9096a841b00e4e284c98fd70ed9fb6b4dc
+  ExpoBlur: dbe1508ab11794f127c215b5796115753b1c04e0
   ExpoCrypto: db33a5a35bf1216d9622356b2d5badf0b2f2960c
   ExpoDomWebView: fa9c72fe29dd4649197a7ecb07ddd870d55c4eda
   ExpoFileSystem: 980be7ecc921f6ba73cdf986ff66e1ecd57b8ef7
   ExpoFont: baf9e5d472c5dd59ca6b3221677f726499452a0e
   ExpoGlassEffect: 452d3b8408009c545b43319fb048f7f8e1f0e1ab
   ExpoHaptics: 4f26ec5ebb4cc9c5907987672ef63de77ae9df60
+  ExpoImagePicker: 68f102f772bbd2a84c621bb482dd63c7008cd8cb
   ExpoKeepAwake: b9ebf2ba14c42a2b5782adab42a2168a689bfd07
   ExpoLinking: 3ac84c5caee2ce8a3a0296e1b219c2bd43c1bc60
   ExpoLogBox: c5a2405d8f6bfbb52c2ef3336b511825479a2a43
   ExpoModulesCore: 534896362df764ebb7216936324206b9bda68c77
   ExpoModulesJSI: 143a07881a80bebb3578ca0797e5872802aa6487
   ExpoModulesWorklets: e2164ac09469aaf3d44dd3927649acc833ac7349
+  ExpoPrint: c8de6790dbd29a976386b90ff1c7a5620998593f
   ExpoSecureStore: c704911d323d1d62ecf6b81bf3afa58eecedd80c
   ExpoSharing: 9d7fb4908da740dc65cc1838162fbc799f62d572
   ExpoSQLite: 9bdbcf58d41cfeb9970c98c712b5dcf7cd7052a5
@@ -2942,9 +2960,9 @@ SPEC CHECKSUMS:
   RNScreens: dcd5c85a822d9cbb21fc321bbbbcf918f3d48c23
   RNSVG: 5a15a0cf553a18ab64bb38eeb4041e7e6d97bcec
   RNWorklets: ca7e0a49681a74e09f09e389aefd9e453fa0079b
-  TravelNative: a527899f9d32b410ecf083a534f705c33b10ac62
+  TravelNative: 405d7fffffdfee766ea63c38d7d7c20d8290d719
   Yoga: 18b74b3ade30bebc1904004dfaceae1dd02a330a
 
-PODFILE CHECKSUM: 7c625da9c05175a185d12c8e1ddbf18a2d39fc04
+PODFILE CHECKSUM: 6677256710927a0c75166e96e3ccd2da8a888f26
 
 COCOAPODS: 1.16.2

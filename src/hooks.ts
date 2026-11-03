@@ -4,20 +4,21 @@ import type { Currency, Rate } from './domain';
 import { cachedRate, fetchRate } from './services/rates';
 import { report } from './errors';
 
+const CHECKING = 'Checking reference rate...';
 export function useRate(source: Currency, home: Currency, date?: string) {
   const [rate, setRate] = useState<Rate | null>(null);
-  const [message, setMessage] = useState('Checking reference rate...');
+  const [message, setMessage] = useState(CHECKING);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
   useEffect(() => {
     let active = true;
-    setRate(null); setMessage('Checking reference rate...');
+    setRate(null); setMessage(CHECKING);
     (async () => {
       const cache = await cachedRate(source, home, date);
       if (!active) return;
       setRate(cache);
       if (cache && Date.now() - Date.parse(cache.fetchedAt) < 3600000 && revision === 0) {
-        setMessage(cache.provider === 'Identity' ? 'Same currency. No FX fee.' : 'Saved daily reference.');
+        setMessage(cache.provider === 'Identity' ? 'Same currency. No conversion fee.' : 'Saved daily reference.');
         return;
       }
       try {
@@ -37,5 +38,5 @@ export function useRate(source: Currency, home: Currency, date?: string) {
     const listener = AppState.addEventListener('change', status => { if (status === 'active') refresh(); });
     return () => listener.remove();
   }, [refresh]);
-  return { rate: rate?.source === source && rate.home === home ? rate : null, message, refresh };
+  return { rate: rate?.source === source && rate.home === home ? rate : null, message, loading: message === CHECKING, refresh };
 }

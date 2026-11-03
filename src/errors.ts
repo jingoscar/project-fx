@@ -73,7 +73,7 @@ export function subscribeIssues(listener: Listener) {
 // Logs for developers (Metro / Xcode console only) and returns the person-facing Issue.
 export function report(error: unknown, context: ErrorContext = 'app'): Issue | null {
   const issue = toIssue(error, context);
-  if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn(`[PocketFX] ${issue?.code ?? 'cancelled'}`, error);
+  if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn(`[Pouchy] ${issue?.code ?? 'cancelled'}`, error);
   if (issue) { recent.push({ code: issue.code, kind: issue.kind, at: Date.now() }); if (recent.length > 20) recent.shift(); }
   return issue;
 }

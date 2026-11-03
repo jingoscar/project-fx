@@ -38,26 +38,39 @@ export const tripSchema = z.object({
   budget: minorSchema.nullable(), completed: z.boolean(),
   currencies: z.array(currencySchema).max(currencyCodes.length).default([]),
   countries: z.array(countrySchema).max(60).default([]),
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+  // File name of an on-device photo; the image itself never syncs.
+  background: z.string().regex(/^[\w-]+\.(jpe?g|png|heic)$/).optional(),
+  // Pro: optional per-category budgets in the trip's home currency (minor units).
+  budgets: z.partialRecord(categorySchema, minorSchema).default({}),
 }).refine(t => t.end >= t.start, 'End date must be on or after the start date.');
 export type Trip = z.infer<typeof tripSchema>;
 export const expenseSchema = z.object({
-  ...common, kind: z.literal('expense'), tripId: z.string().uuid(),
+  // null = the Everyday ledger, valued in the preferred home currency.
+  ...common, kind: z.literal('expense'), tripId: z.string().uuid().nullable(),
   amount: minorSchema, currency: currencySchema, homeAmount: minorSchema.nullable(),
   rate: rateSchema.nullable(), fee: z.string().refine(v => /^\d+(\.\d+)?$/.test(v) && new Decimal(v).gte(0) && new Decimal(v).lte(25)),
   actual: z.boolean(), category: categorySchema, name: z.string().max(80), note: z.string().max(500),
   date: dateSchema, occurredAt: z.string().datetime(), timezone: z.string().max(100),
+  source: z.enum(['manual', 'wallet']).default('manual'), review: z.boolean().default(false),
 });
 export type Expense = z.infer<typeof expenseSchema>;
 export const recordSchema = z.union([tripSchema, expenseSchema]);
 export type RecordData = Trip | Expense;
 export const prefsSchema = z.object({
-  home: currencySchema.default('SGD'), source: currencySchema.default('JPY'),
+  home: currencySchema.default('SGD'),
+  // Unset on a fresh install so Convert can ask instead of assuming a destination.
+  source: currencySchema.optional(),
   activeTrip: z.string().uuid().nullable().default(null), onboarded: z.boolean().default(false),
   fee: z.string().default('0'), hideSpend: z.boolean().default(true),
-  favorites: z.array(currencySchema).default(['SGD', 'JPY', 'USD', 'EUR']),
+  // Unset until first saved: starts as just the home currency, then only the user changes it.
+  favorites: z.array(currencySchema).optional(),
   lastCategory: categorySchema.default('Other'),
   stamped: z.array(z.string()).default([]),
-});
+  ledger: z.enum(['trip', 'everyday']).default('trip'),
+  autoLog: z.boolean().default(false),
+  merchantCategories: z.record(z.string(), categorySchema).default({}),
+}).transform(p => ({ ...p, favorites: p.favorites ?? [p.home] }));
 export type Preferences = z.infer<typeof prefsSchema>;
 
 export function localDate(date = new Date()) {
@@ -108,12 +121,56 @@ export function parseAmount(input: string, currency: Currency, locale?: string) 
 export function major(minor: string, currency: Currency) {
   return new Decimal(minor).div(new Decimal(10).pow(digits(currency))).toFixed(digits(currency));
 }
-export function money(minor: string, currency: Currency) {
-  // Keep the amount decimal-exact; formatting never converts the ledger to a float.
-  const [whole, fraction] = major(minor, currency).split('.');
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${currency} ${grouped}${fraction === undefined ? '' : `.${fraction}`}`;
+export function money(minor: string, currency: Currency, options: FormatOptions = {}) {
+  return `${currency} ${amount(minor, currency, options)}`;
 }
+type FormatOptions = { compact?: boolean; locale?: string };
+const formats = new Map<string, Intl.NumberFormat>();
+function numberFormat(locale: string | undefined, options: Intl.NumberFormatOptions) {
+  const key = `${locale ?? ''}${JSON.stringify(options)}`;
+  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(locale, options));
+  return formats.get(key)!;
+}
+// The digits come from the exact decimal string; Intl only supplies the device's grouping and decimal mark.
+export function amount(minor: string, currency: Currency, { compact = false, locale }: FormatOptions = {}) {
+  const exact = major(minor, currency);
+  const size = Math.abs(Number(exact));
+  if (compact && size >= 10000) {
+    const [scale, suffix] = size >= 999_950_000 ? [1e9, 'B'] : size >= 999_950 ? [1e6, 'M'] : [1e3, 'K'];
+    return `${numberFormat(locale, { maximumFractionDigits: 1 }).format(Number(exact) / scale)}${suffix}`;
+  }
+  const [whole, fraction] = exact.split('.');
+  // shortcut: whole parts past 2^53 skip locale grouping; unreachable for 12-digit typed amounts and realistic totals.
+  const grouped = Number.isSafeInteger(Number(whole)) ? numberFormat(locale, { maximumFractionDigits: 0 }).format(Number(whole)) : whole;
+  return fraction === undefined ? grouped : `${grouped}${separator(locale)}${fraction}`;
+}
+// Board-style quote: scales the base unit by 10s until the figure reads at a glance (100 JPY = 2.574, not 1 JPY = 0.02574).
+export function boardRate(value: string, locale?: string) {
+  const rate = Number(value);
+  let unit = 1;
+  while (rate * unit < 1 && unit < 1e6) unit *= 10;
+  const quoted = rate * unit;
+  return {
+    unit: numberFormat(locale, {}).format(unit),
+    value: numberFormat(locale, { maximumFractionDigits: quoted >= 100 ? 0 : quoted >= 10 ? 2 : 3 }).format(quoted),
+  };
+}
+export function rateText(rate: Pick<Rate, 'source' | 'home' | 'value'>, locale?: string) {
+  return `1 ${rate.source} = ${numberFormat(locale, { maximumSignificantDigits: 5 }).format(Number(rate.value))} ${rate.home}`;
+}
+// Groups the whole part of a typed amount for display; the decimal mark and fraction stay exactly as typed.
+export function groupTyped(input: string, locale?: string) {
+  const decimal = separator(locale);
+  const [whole, ...rest] = input.split(decimal);
+  const grouped = /^\d{1,15}$/.test(whole) ? latin(numberFormat(locale, { maximumFractionDigits: 0 }).format(Number(whole))) : whole;
+  return rest.length ? `${grouped}${decimal}${rest.join(decimal)}` : grouped;
+}
+export function ungroupTyped(input: string, locale?: string) {
+  const decimal = separator(locale);
+  return [...latin(input)].filter(ch => /\d/.test(ch) || ch === decimal).join('');
+}
+// The keypad types 0-9, so displayed input keeps Latin digits even where the locale writes Arabic-Indic ones.
+const latin = (text: string) => text.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, d => String(d.charCodeAt(0) & 0xf));
 export function convert(minor: string, currency: Currency, home: Currency, rate: Rate | null, fee: string) {
   if (currency === home) return minor;
   if (!rate || rate.source !== currency || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
@@ -122,6 +179,16 @@ export function convert(minor: string, currency: Currency, home: Currency, rate:
   if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new UserError('Fee must be between 0 and 25 percent.');
   return new Decimal(major(minor, currency)).mul(rate.value).mul(markup.div(100).add(1))
     .mul(new Decimal(10).pow(digits(home))).toDecimalPlaces(0).toFixed(0);
+}
+// The reverse question (what does this much home money buy abroad?) answered with the same foreign-to-home rate and fee.
+export function convertBack(minor: string, home: Currency, foreign: Currency, rate: Rate | null, fee: string) {
+  if (home === foreign) return minor;
+  if (!rate || rate.source !== foreign || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
+  rateSchema.parse(rate);
+  const markup = new Decimal(fee);
+  if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new UserError('Fee must be between 0 and 25 percent.');
+  return new Decimal(major(minor, home)).div(rate.value).div(markup.div(100).add(1))
+    .mul(new Decimal(10).pow(digits(foreign))).toDecimalPlaces(0).toFixed(0);
 }
 export function total(expenses: Expense[]) {
   return expenses.filter(e => !e.deleted && e.homeAmount !== null)
@@ -133,6 +200,9 @@ export function rateAge(rate: Rate, today = localDate()) {
 export function tripDays(trip: Trip, today = localDate()) {
   const end = trip.completed ? trip.end : [trip.end, today].sort()[0];
   return Math.max(1, Math.floor((Date.parse(end) - Date.parse(trip.start)) / 86400000) + 1);
+}
+export function finishDate(trip: Trip, today = localDate()) {
+  return trip.end < today ? trip.end : today < trip.start ? trip.start : today;
 }
 export function tripCurrencies(trip: Trip): Currency[] {
   return [...new Set([trip.source, ...trip.currencies])];
@@ -147,14 +217,49 @@ const soleCountry = new Map(currencyCodes.map(currency => {
   const users = countryCodes.filter(code => countries[code].currencies[0] === currency);
   return [currency, users.length === 1 ? users[0] : null];
 }));
+export function currencyCountry(currency: Currency) {
+  return soleCountry.get(currency) ?? null;
+}
+export const currencyFlags: Record<Currency, CountryCode | 'eu'> = {
+  SGD: 'sg', JPY: 'jp', USD: 'us', EUR: 'eu', GBP: 'gb', AUD: 'au', THB: 'th', MYR: 'my', IDR: 'id', KRW: 'kr', TWD: 'tw',
+  HKD: 'hk', CNY: 'cn', VND: 'vn', CAD: 'ca', CHF: 'ch', NZD: 'nz', INR: 'in', PHP: 'ph', AED: 'ae', SAR: 'sa', KWD: 'kw',
+  BHD: 'bh', SEK: 'se', NOK: 'no', DKK: 'dk', PLN: 'pl', CZK: 'cz', HUF: 'hu', TRY: 'tr', MXN: 'mx', BRL: 'br', ZAR: 'za',
+};
 export function tripCountries(trip: Trip): CountryCode[] {
   if (trip.countries.length) return trip.countries;
-  const sole = soleCountry.get(trip.source);
+  const sole = currencyCountry(trip.source);
   return sole ? [sole] : [];
 }
 export type TripStage = 'visited' | 'active' | 'planned';
 export function tripStage(trip: Trip, today = localDate()): TripStage {
   return trip.completed ? 'visited' : trip.start > today ? 'planned' : 'active';
+}
+// Free covers three trips in total. Only creating a new trip is gated: existing trips are never locked.
+export const freeTripLimit = 3;
+export function tripCount(records: RecordData[]) {
+  return records.filter(r => r.kind === 'trip' && !r.deleted).length;
+}
+export function canCreateTrip(records: RecordData[], pro: boolean) {
+  return pro || tripCount(records) < freeTripLimit;
+}
+const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000);
+export type PaceStatus = 'upcoming' | 'steady' | 'fast' | 'over';
+export type Pace = { remaining: string; daysLeft: number; daily: string | null; expected: string; status: PaceStatus };
+// Budget pacing: how much is left per day (today included) and whether spending runs ahead of an even daily plan.
+export function pace(trip: Trip, spent: string, today = localDate()): Pace | null {
+  if (trip.budget === null) return null;
+  const length = dayDiff(trip.start, trip.end) + 1;
+  const elapsed = trip.completed ? length : Math.min(length, Math.max(0, dayDiff(trip.start, today) + 1));
+  const daysLeft = trip.completed ? 0 : today < trip.start ? length : Math.max(0, dayDiff(today, trip.end) + 1);
+  const budget = new Decimal(trip.budget);
+  const remaining = budget.sub(spent);
+  const expected = budget.mul(elapsed).div(length).toDecimalPlaces(0, Decimal.ROUND_DOWN);
+  const status: PaceStatus = remaining.lt(0) ? 'over' : elapsed === 0 ? 'upcoming' : new Decimal(spent).gt(expected) ? 'fast' : 'steady';
+  const daily = daysLeft > 0 ? Decimal.max(0, remaining).div(daysLeft).toDecimalPlaces(0, Decimal.ROUND_DOWN).toFixed(0) : null;
+  return { remaining: remaining.toFixed(0), daysLeft, daily, expected: expected.toFixed(0), status };
+}
+export function categoryTotals(expenses: Expense[]) {
+  return categories.map(category => ({ category, spent: total(expenses.filter(e => e.category === category)) }));
 }
 function mrzValue(char: string) {
   if (char === '<') return 0;
@@ -178,22 +283,26 @@ export function mrz({ nation, document, issued, expires, personal }: { nation: s
   const extraPart = extra + mrzCheck(extra);
   const nationCode = mrzField(nation, 3);
   return [
-    `P<${nationCode}POCKETFX<<TRAVELLER`.padEnd(44, '<'),
+    `P<${nationCode}POUCHY<<TRAVELLER`.padEnd(44, '<'),
     `${docPart}${nationCode}${bornPart}<${untilPart}${extraPart}${mrzCheck(docPart + bornPart + untilPart + extraPart)}`,
   ];
 }
-export function csv(trip: Trip, expenses: Expense[]) {
+export function csv(ledger: Pick<Trip, 'home'>, expenses: Expense[]) {
   const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
   return [
     ['Date', 'Name', 'Category', 'Currency', 'Amount', 'Home currency', 'Home amount', 'Rate', 'Rate date', 'Fee %', 'Actual charge', 'Note'],
-    ...expenses.filter(e => !e.deleted).map(e => [e.date, e.name, e.category, e.currency, major(e.amount, e.currency), trip.home,
-      e.homeAmount === null ? '' : major(e.homeAmount, trip.home), e.rate?.value ?? '', e.rate?.date ?? '', e.fee, String(e.actual), e.note]),
+    ...expenses.filter(e => !e.deleted).map(e => {
+      const home = e.rate?.home ?? ledger.home;
+      return [e.date, e.name, e.category, e.currency, major(e.amount, e.currency), home,
+        e.homeAmount === null ? '' : major(e.homeAmount, home), e.rate?.value ?? '', e.rate?.date ?? '', e.fee, String(e.actual), e.note];
+    }),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
-export function parseLink(url: string): { trip: string | null; source: Currency | null } | null {
+export function parseLink(url: string): { screen: 'convert' | 'trip' | 'logged' | 'everyday'; trip: string | null; source: Currency | null; expense: string | null } | null {
   const parsed = new URL(url);
-  if (parsed.protocol !== 'pocketfx:' || parsed.hostname !== 'convert') return null;
+  if (parsed.protocol !== 'pouchy:' || !(['convert', 'trip', 'logged', 'everyday'] as const).includes(parsed.hostname as never)) return null;
   const trip = z.string().uuid().safeParse(parsed.searchParams.get('trip'));
   const source = currencySchema.safeParse(parsed.searchParams.get('source'));
-  return { trip: trip.success ? trip.data : null, source: source.success ? source.data : null };
+  const expense = z.string().uuid().safeParse(parsed.searchParams.get('expense'));
+  return { screen: parsed.hostname as 'convert' | 'trip' | 'logged' | 'everyday', trip: trip.success ? trip.data : null, source: source.success ? source.data : null, expense: expense.success ? expense.data.toLowerCase() : null };
 }

@@ -1,4 +1,4 @@
 {
   "platforms": ["apple"],
-  "apple": { "modules": ["TravelNativeModule"] }
+  "apple": { "modules": ["TravelNativeModule"], "appDelegateSubscribers": ["NotificationTapSubscriber"] }
 }

@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import type { Tabs } from './navigation';
 import { ConvertScreen } from './screens/Convert';
-import { JournalScreen, TripScreen } from './screens/Trips';
+import { PassportScreen, TripScreen } from './screens/Trips';
 import { SettingsScreen } from './screens/Settings';
 import { RatePill, useActivePair } from './components/RatePill';
 import { Glass, T, TabIcon, useTheme } from './ui';
@@ -13,7 +13,7 @@ const Tab = createBottomTabNavigator<Tabs>();
 function PillBar({ state, navigation, insets, accessory }: BottomTabBarProps & { accessory: React.ReactNode }) {
   const { c } = useTheme();
   return <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: insets.bottom + 12, gap: 8, backgroundColor: c.backdrop[c.backdrop.length - 1] }}>
-    <Glass style={{ height: 52, borderRadius: 26 }}>{accessory}</Glass>
+    {state.routes[state.index].name !== 'Convert' && <Glass style={{ height: 52, borderRadius: 26 }}>{accessory}</Glass>}
     <Glass style={{ flexDirection: 'row', borderRadius: 32, padding: 4 }}>
       {state.routes.map((route, index) => {
         const focused = state.index === index;
@@ -38,7 +38,7 @@ export function MainTabs() {
     screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.bg } }}>
     <Tab.Screen name="Convert" component={ConvertScreen} />
     <Tab.Screen name="Trip" component={TripScreen} />
-    <Tab.Screen name="Journal" component={JournalScreen} />
+    <Tab.Screen name="Passport" component={PassportScreen} />
     <Tab.Screen name="Settings" component={SettingsScreen} />
   </Tab.Navigator>;
 }
