@@ -11,7 +11,7 @@ export type Routes = {
   Pro: { reason?: ProReason } | undefined;
   AutoLog: undefined;
 };
-export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi';
+export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi' | 'export';
 export const navigation = createNavigationContainerRef<Routes>();
 // Free covers three trips; past that, starting another opens Pro instead. Existing trips always stay open.
 export function openNewTrip(allowed: boolean) {

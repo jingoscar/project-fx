@@ -17,8 +17,9 @@ export function exclusive<T>(work: () => Promise<T>): Promise<T> {
 export async function loadRecords(namespace: string) {
   return (await readPrefix(`${namespace}/record/`)).map(row => recordSchema.parse(JSON.parse(row.value!)));
 }
-export async function loadPreferences(namespace: string) {
+export async function loadPreferences(namespace: string): Promise<Preferences> {
   const rows = await readPrefix(`${namespace}/preferences`);
+  if (!rows.length && namespace !== 'guest') return loadPreferences('guest');
   return prefsSchema.parse(rows.length ? JSON.parse(rows[0].value!) : {});
 }
 async function outboxSequence(namespace: string) {

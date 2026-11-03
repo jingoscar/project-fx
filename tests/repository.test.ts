@@ -37,6 +37,19 @@ describe('local ledger and durable outbox', () => {
     expect(await loadRecords('guest')).toHaveLength(1);
     expect([...memory.keys()].filter(key => key.includes('alice/outbox/'))).toHaveLength(1);
   });
+  it('merges guests without replacing existing account records or resurrecting deleted trips', async () => {
+    const accountTrip = await saveRecord('alice', { ...trip, name: 'Account version' });
+    const deletedTrip = await saveRecord('alice', { ...trip, id: randomUUID(), deleted: true });
+    const newTrip = { ...trip, id: randomUUID(), name: 'New guest trip' };
+    await saveRecord('guest', trip);
+    await saveRecord('guest', { ...deletedTrip, revision: 0, deleted: false });
+    await saveRecord('guest', newTrip);
+    await importGuest('alice'); await importGuest('alice');
+    expect(await loadRecords('alice')).toEqual(expect.arrayContaining([accountTrip, deletedTrip, { ...newTrip, revision: 1 }]));
+    expect(await loadRecords('alice')).toHaveLength(3);
+    expect(await loadRecords('guest')).toHaveLength(3);
+    expect([...memory.keys()].filter(key => key.includes('alice/outbox/'))).toHaveLength(3);
+  });
   it('keeps account erasure isolated and preference updates merged', async () => {
     await saveRecord('alice', trip); await saveRecord('guest', trip);
     await Promise.all([patchPreferences('guest', { home: 'EUR' }), patchPreferences('guest', { source: 'THB' })]);

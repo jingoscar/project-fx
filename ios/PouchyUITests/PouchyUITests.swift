@@ -74,4 +74,57 @@ final class PouchyUITests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
   }
+
+  private func zLaunch() -> XCUIApplication {
+    let app = XCUIApplication(bundleIdentifier: "com.jwgconsulting.pouchy.app")
+    app.launchArguments = ["--initialUrl", "http://localhost:8082", "-EXDevMenuIsOnboardingFinished", "YES", "-EXDevMenuShowsAtLaunch", "NO", "-EXDevMenuShowFloatingActionButton", "NO"]
+    app.launch(); return app
+  }
+  private func shot(_ name: String, _ app: XCUIApplication) {
+    let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+  }
+  func testZIntro() throws {
+    let app = zLaunch()
+    let skip = app.buttons["Skip to setup"]
+    XCTAssertTrue(skip.waitForExistence(timeout: 60), app.debugDescription)
+    sleep(2); skip.tap(); sleep(2); shot("intro-home", app)
+    app.buttons["Get started"].tap(); sleep(3); shot("intro-account", app)
+  }
+  func testZSheets() throws {
+    let app = zLaunch()
+    let you = app.buttons["Convert from: USD"]
+    XCTAssertTrue(you.waitForExistence(timeout: 60), app.debugDescription)
+    you.tap(); sleep(2); shot("sheet", app)
+    app.swipeDown(velocity: .fast); sleep(1)
+    app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Details")).firstMatch.tap(); sleep(2); shot("details", app)
+    app.swipeDown(velocity: .fast); sleep(1)
+    XCUIDevice.shared.system.open(URL(string: "pouchy://everyday")!); sleep(4); shot("everyday", app)
+    app.swipeUp(); sleep(1); shot("everyday-2", app)
+  }
+
+  func testZTrip() throws {
+    let app = zLaunch()
+    let trip = app.buttons["Trip"].firstMatch
+    XCTAssertTrue(trip.waitForExistence(timeout: 60)); trip.tap(); sleep(2)
+    let seg = app.buttons.matching(NSPredicate(format: "label == %@", "Trip")).element(boundBy: 1)
+    if seg.exists { seg.tap(); sleep(2) }
+    shot("trip-1", app)
+    app.swipeUp(); sleep(1); shot("trip-2", app)
+    app.swipeUp(); sleep(1); shot("trip-3", app)
+  }
+  func testZWidget() throws {
+    let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    XCUIDevice.shared.press(.home); sleep(1)
+    sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 1.5); sleep(1)
+    shot("sb-1", sb)
+    let edit = sb.buttons["Edit"]; if edit.waitForExistence(timeout: 3) { edit.tap(); sleep(1) }
+    shot("sb-2", sb)
+    let add = sb.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Widget")).firstMatch
+    if add.waitForExistence(timeout: 3) { add.tap(); sleep(2) }
+    shot("sb-3", sb)
+    let search = sb.searchFields.firstMatch
+    if search.waitForExistence(timeout: 3) { search.tap(); search.typeText("Pouchy"); sleep(2) }
+    shot("sb-4", sb)
+    print(sb.debugDescription)
+  }
 }

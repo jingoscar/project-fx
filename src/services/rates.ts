@@ -30,3 +30,23 @@ export async function fetchRate(source: Currency, home: Currency, date?: string)
     clearTimeout(timeout);
   }
 }
+export type RatePoint = { date: string; rate: number };
+const historySchema = z.array(z.object({ date: z.string(), base: z.string(), quote: z.string(), rate: z.number().positive().finite() })).max(400);
+const histories = new Map<string, Promise<RatePoint[]>>();
+// Daily points for short ranges, weekly beyond six months; kept for the session only.
+export function fetchHistory(source: Currency, home: Currency, days: number) {
+  const from = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const id = `${source}/${home}/${days}/${localDate()}`;
+  if (!histories.has(id)) histories.set(id, (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const result = await fetch(`https://api.frankfurter.dev/v2/rates?from=${from}&base=${source}&quotes=${home}${days > 190 ? '&group=week' : ''}`, { signal: controller.signal });
+      if (!result.ok) throw new ServiceError(result.status);
+      return historySchema.parse(await result.json()).filter(p => p.base === source && p.quote === home).map(({ date, rate }) => ({ date, rate }));
+    } finally {
+      clearTimeout(timeout);
+    }
+  })().catch(e => { histories.delete(id); throw e; }));
+  return histories.get(id)!;
+}

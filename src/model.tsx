@@ -4,7 +4,7 @@ import { canCreateTrip, convert, localDate, prefsSchema, type Currency, type Exp
 import { loadPreferences, loadRecords, patchPreferences, saveRecord } from './data/repository';
 import { accountConfigured, supabase, sync, SyncConflict } from './services/account';
 import { cachedRate, fetchRate } from './services/rates';
-import { inboxSchema, walletDraft } from './autolog';
+import { inboxSchema, walletDraft, walletTrip } from './autolog';
 import { travelNative } from '../modules/travel-native';
 import { report, subscribeIssues, type ErrorContext, type Issue } from './errors';
 
@@ -88,28 +88,35 @@ function useModel() {
   useEffect(() => {
     if (ready && namespace !== 'guest') void syncNow();
   }, [ready, namespace, syncNow]);
-  const importing = useRef(false);
-  const importWallet = useCallback(async () => {
-    if (!travelNative || importing.current) return;
-    importing.current = true;
-    try {
+  // Callers that arrive mid-import (a notification tap racing app activation) wait on the same run.
+  const importing = useRef<Promise<void> | null>(null);
+  const importWallet = useCallback(() => {
+    const native = travelNative;
+    if (!native) return Promise.resolve();
+    return importing.current ??= (async () => {
       const target = namespaceRef.current;
-      const inbox = await travelNative.readInbox();
+      const inbox = await native.readInbox();
       if (!inbox.length) return;
       const [current, prefs] = await Promise.all([loadRecords(target), loadPreferences(target)]);
       const known = new Set(current.map(r => r.id));
       let logged = 0;
+      const unread: string[] = [];
       for (const item of inbox) {
         const entry = inboxSchema.safeParse((() => { try { return JSON.parse(item.json); } catch { return null; } })());
-        const draft = entry.success && !known.has(entry.data.id.toLowerCase()) ? walletDraft(entry.data, current, prefs) : null;
+        if (entry.success && known.has(entry.data.id.toLowerCase())) continue;
+        const draft = entry.success ? walletDraft(entry.data, current, prefs) : null;
         if (draft) { await saveRecord(target, await withRate(draft.expense, draft.home)); logged++; }
+        else unread.push(entry.success ? `\u201c${entry.data.amount}\u201d` : 'a purchase');
       }
-      await travelNative.clearInbox(inbox.map(item => item.id));
-      if (target !== namespaceRef.current || !logged) return;
+      await native.clearInbox(inbox.map(item => item.id));
+      if (target !== namespaceRef.current) return;
+      // The Shortcut already said "Logged", so an amount we can't read must never vanish silently.
+      const missed = unread.length ? ` Couldn\u2019t read ${unread.join(', ')}. Add ${unread.length === 1 ? 'it' : 'them'} by hand.` : '';
+      if (!logged) { if (missed) setNotice({ text: missed.trim(), undo: null }); return; }
       await reload();
-      setNotice({ text: logged === 1 ? 'Logged an Apple Pay purchase. Check it when you can.' : `Logged ${logged} Apple Pay purchases. Check them when you can.`, undo: null });
+      setNotice({ text: (logged === 1 ? 'Logged an Apple Pay purchase. Check it when you can.' : `Logged ${logged} Apple Pay purchases. Check them when you can.`) + missed, undo: null });
       void syncNow();
-    } catch (e) { report(e, 'storage'); } finally { importing.current = false; }
+    })().catch(e => { report(e, 'storage'); }).finally(() => { importing.current = null; });
   }, [reload, syncNow]);
   useEffect(() => {
     if (!ready) return;
@@ -145,11 +152,21 @@ function useModel() {
     const next = await patchPreferences(target, patch);
     if (target === namespaceRef.current) setPreferences(next);
   }, []);
+  // Imports first so a just-tapped purchase is on disk, then shows the ledger it landed in.
+  const showLogged = useCallback(async (id: string | null) => {
+    await importWallet();
+    const target = namespaceRef.current;
+    const [all, prefs] = await Promise.all([loadRecords(target), loadPreferences(target)]);
+    const expense = all.find((r): r is Expense => r.kind === 'expense' && !r.deleted && r.id === id);
+    const tripId = expense ? expense.tripId : walletTrip(all, prefs, localDate())?.id ?? null;
+    const trip = all.find(r => r.kind === 'trip' && !r.deleted && r.id === tripId);
+    await updatePreferences(trip ? { ledger: 'trip', activeTrip: trip.id } : { ledger: 'everyday' });
+  }, [importWallet, updatePreferences]);
   useEffect(() => subscribeIssues((issue, fatal) => { if (!fatal) setIssue(issue); }), []);
   const entitled = pro || devPro;
   return { namespace, records, preferences, ready: ready && loadedNamespace === namespace, error, setError, clearError, busy, pro: entitled, setPro, syncStatus, conflict,
     canCreateTrip: canCreateTrip(records, entitled),
-    notice, setNotice, attempt, reload, save, updatePreferences, syncNow };
+    notice, setNotice, attempt, reload, save, updatePreferences, syncNow, showLogged };
 }
 const Context = createContext<ReturnType<typeof useModel> | null>(null);
 export function ModelProvider({ children }: { children: React.ReactNode }) {

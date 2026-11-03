@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { Extrapolation, FadeIn, interpolate, scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler,
+import Animated, { Easing, Extrapolation, FadeIn, LinearTransition, interpolate, scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler,
   useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import type { Currency } from '../domain';
 import { countries, countryCodes, unclaimedLand } from '../data/world';
+import { patchPreferences } from '../data/repository';
 import { useModelContext } from '../model';
+import { AppleSignIn, canPromoteSignIn } from '../components/AppleSignIn';
 import { ParticleShape, type ParticleShapeSpec } from '../particles';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { DarkSurface, EASE_OUT, Icon, Press, ProTag, T, enter, fonts, haptic } from '../ui';
@@ -48,11 +50,13 @@ function Stage() {
   const [page, setPage] = useState(0);
   const [home, setHome] = useState<Currency>(model.preferences.home);
   const [pressed, setPressed] = useState(false);
+  const [account, setAccount] = useState(false);
   const scroller = useAnimatedRef<Animated.ScrollView>();
   const scrollX = useSharedValue(0);
   const { width } = size;
   const stageTop = insets.top + 52;
-  const stage = Math.round(Math.min(380, size.height * 0.42));
+  // Leave room for the tallest slide's copy (the currency picker) plus the footer, so short phones shrink the art, not the form.
+  const stage = Math.round(Math.max(160, Math.min(380, size.height * 0.42, size.height - stageTop - insets.bottom - 370)));
   const shapes = useMemo(() => [...glyphs, { kind: 'text', text: home, weight: 'bold' } as const], [home]);
 
   const onScroll = useAnimatedScrollHandler(e => { scrollX.value = e.contentOffset.x; });
@@ -67,7 +71,11 @@ function Stage() {
   function next() {
     haptic('tap');
     if (page < LAST) go(page + 1);
-    else void model.attempt(() => model.updatePreferences({ home, onboarded: true }));
+    else if (!account && canPromoteSignIn(model.namespace)) setAccount(true);
+    else finish();
+  }
+  function finish() {
+    void model.attempt(() => model.updatePreferences({ home, onboarded: true }));
   }
   const onLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout;
@@ -81,10 +89,14 @@ function Stage() {
     <Animated.View entering={FadeIn.duration(700)} style={[StyleSheet.absoluteFill, styles.stage]} />
     {width > 0 && <>
       <View style={{ position: 'absolute', top: stageTop, left: 0, right: 0, height: stage, pointerEvents: 'none' }}>
-        <ParticleShape shape={shapes[page]} height={stage} interactive={false} density={1.5} maxParticles={3600}
+        <ParticleShape shape={shapes[account ? 5 : page]} height={stage} interactive={false} density={1.5} maxParticles={3600}
           {...(page === 0 ? { color: GOLD, accessibilityLabel: 'Convert.' } : {})} />
       </View>
-      <Animated.ScrollView ref={scroller} horizontal pagingEnabled bounces showsHorizontalScrollIndicator={false} onScroll={onScroll} scrollEventThrottle={16}
+      {account ? <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, paddingTop: stageTop + stage + 8, paddingHorizontal: 28, gap: 10 }}>
+        <T style={styles.eyebrow}>Account</T>
+        <T accessibilityRole="header" style={styles.title}>Keep it safe{'\n'}everywhere.</T>
+        <T style={styles.body}>Sign in to back up your trips and sync them to your other devices. You can do this later in Settings.</T>
+      </Animated.View> : <Animated.ScrollView ref={scroller} horizontal pagingEnabled bounces showsHorizontalScrollIndicator={false} onScroll={onScroll} scrollEventThrottle={16}
         decelerationRate="fast" keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
         {slides.map((slide, i) => <Slide key={slide.eyebrow} index={i} scrollX={scrollX} width={width} top={stageTop + stage + 8} reduced={reduced}>
           <View style={styles.eyebrowRow}><T style={styles.eyebrow}>{slide.eyebrow}</T>{slide.pro && <ProTag light />}</View>
@@ -99,12 +111,19 @@ function Stage() {
             <CurrencyPicker label="Your home currency" value={home} onChange={setHome} />
           </View>
         </Slide>
-      </Animated.ScrollView>
+      </Animated.ScrollView>}
       <Animated.View entering={enter(reduced, 640)} style={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 16, gap: 22 }}>
-        <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {!account && <Animated.View layout={glide} style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           {Array.from({ length: LAST + 1 }, (_, i) => <Dot key={i} index={i} scrollX={scrollX} width={width} />)}
-        </View>
-        <Press accessibilityRole="button" accessibilityLabel={label} accessibilityHint={`Page ${page + 1} of ${LAST + 1}`} disabled={model.busy}
+        </Animated.View>}
+        <Animated.View layout={glide} style={{ gap: 12 }}>
+        {account ? <Animated.View entering={FadeIn.duration(220)} style={{ gap: 4 }}>
+          <AppleSignIn onSignedIn={id => Promise.all(['guest', id].map(space => patchPreferences(space, { home, onboarded: true })))} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Not now" disabled={model.busy} hitSlop={4} onPress={() => { haptic('select'); finish(); }}
+            style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+            {model.busy ? <ActivityIndicator color="#FFFFFF" /> : <T style={styles.skip}>Not now</T>}
+          </Pressable>
+        </Animated.View> : <Press accessibilityRole="button" accessibilityLabel={label} accessibilityHint={`Page ${page + 1} of ${LAST + 1}`} disabled={model.busy}
           onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} onPress={next}>
           <View style={styles.cta}>
             {model.busy ? <ActivityIndicator color={INK} /> : <>
@@ -114,9 +133,10 @@ function Stage() {
               </Animated.View>
             </>}
           </View>
-        </Press>
+        </Press>}
+        </Animated.View>
       </Animated.View>
-      <Animated.View entering={FadeIn.duration(300).delay(640)} style={{ position: 'absolute', top: insets.top + 4, right: 12, pointerEvents: page < LAST ? 'auto' : 'none' }}>
+      <Animated.View entering={FadeIn.duration(300).delay(640)} style={{ position: 'absolute', top: insets.top + 4, right: 12, pointerEvents: page < LAST && !account ? 'auto' : 'none' }}>
         <Animated.View style={skipStyle}>
           <Pressable accessibilityRole="button" accessibilityLabel="Skip to setup" hitSlop={8} onPress={() => { haptic('select'); go(LAST); }}
             style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center' }}>
@@ -157,3 +177,4 @@ const styles = StyleSheet.create({
   ctaText: { color: INK, fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22 },
   skip: { color: 'rgba(255,255,255,0.72)', fontSize: 16, lineHeight: 22, fontWeight: '600' },
 });
+const glide = LinearTransition.duration(260).easing(Easing.bezier(0.23, 1, 0.32, 1));

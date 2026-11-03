@@ -5,6 +5,7 @@ import WidgetKit
 
 public class TravelNativeModule: Module {
   private var updates: Task<Void, Never>?
+  private var tapObserver: NSObjectProtocol?
   private var productID: String {
     Bundle.main.object(forInfoDictionaryKey: "PouchyProProduct") as? String ?? ""
   }
@@ -20,8 +21,11 @@ public class TravelNativeModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("TravelNative")
-    Events("entitlementChanged")
+    Events("entitlementChanged", "notificationOpened")
     OnCreate {
+      self.tapObserver = NotificationCenter.default.addObserver(forName: NotificationTapSubscriber.tapped, object: nil, queue: nil) { [weak self] _ in
+        self?.sendEvent("notificationOpened")
+      }
       self.updates = Task { [weak self] in
         for await verification in Transaction.updates {
           guard let self else { return }
@@ -32,7 +36,11 @@ public class TravelNativeModule: Module {
         }
       }
     }
-    OnDestroy { self.updates?.cancel() }
+    OnDestroy {
+      self.updates?.cancel()
+      if let tapObserver = self.tapObserver { NotificationCenter.default.removeObserver(tapObserver) }
+    }
+    Function("takeNotificationLink") { () -> String? in NotificationTapSubscriber.take() }
     AsyncFunction("entitled") { () async -> Bool in await self.hasEntitlement() }
     AsyncFunction("product") { () async throws -> [String: String] in
       guard let product = try await Product.products(for: [self.productID]).first else {

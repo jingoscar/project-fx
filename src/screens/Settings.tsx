@@ -1,42 +1,39 @@
 import React, { useState } from 'react';
-import { Linking, Platform, View } from 'react-native';
-import * as Apple from 'expo-apple-authentication';
+import { Linking, View } from 'react-native';
 import { useModelContext } from '../model';
 import { UserError } from '../errors';
 import { navigation } from '../navigation';
-import { eraseNamespace, importGuest, loadRecords } from '../data/repository';
+import { eraseNamespace, loadRecords } from '../data/repository';
 import { dropAllBackgrounds } from '../services/backgrounds';
-import { acceptRemote, accountConfigured, deleteAccount, signIn, supabase } from '../services/account';
+import { acceptRemote, deleteAccount, supabase } from '../services/account';
 import { shareTextFile } from '../services/export';
 import { travelNative } from '../../modules/travel-native';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { AppleSignIn, canPromoteSignIn } from '../components/AppleSignIn';
 import { Badge, Button, Card, Group, Hero, Icon, Label, ListRow, Page, Press, ProTag, T, Title, Toggle, haptic, useTheme } from '../ui';
 
 export function SettingsScreen() {
   const model = useModelContext();
-  const { s, dark } = useTheme();
+  const { s } = useTheme();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmSignout, setConfirmSignout] = useState(false);
-  const [confirmImport, setConfirmImport] = useState(false);
   const signedIn = model.namespace !== 'guest';
   async function clearWidget() {
     if (travelNative) await travelNative.writeWidget(JSON.stringify({ version: 1, source: '', home: '', quote: 'Open Pouchy', rateDate: '', tripId: '', spend: null, updatedAt: new Date().toISOString() }));
   }
   return <Page><ScreenHeader title="Settings." /><Card><View style={[s.row, { justifyContent: 'flex-start', gap: 12 }]}>
     <Badge icon={signedIn ? 'icloud.fill' : 'iphone'} /><View style={{ flex: 1 }}><Label>{signedIn ? 'Apple account connected' : 'On this device'}</Label>
-    <T style={s.subtitle}>{model.syncStatus}</T></View></View><T style={s.muted}>Start without an account. Apple sign-in adds optional cross-device sync.</T>
-    {!signedIn && Platform.OS === 'ios' && accountConfigured
-      ? <Apple.AppleAuthenticationButton buttonType={Apple.AppleAuthenticationButtonType.SIGN_IN} buttonStyle={dark ? Apple.AppleAuthenticationButtonStyle.WHITE : Apple.AppleAuthenticationButtonStyle.BLACK} cornerRadius={26} style={{ height: 52 }}
-        onPress={() => void model.attempt(async () => { await signIn(); setConfirmImport(true); }, 'auth')} />
+    <T style={s.subtitle}>{model.syncStatus}</T></View></View><T style={s.muted}>Start without an account. Signing in automatically adds this device's trips and expenses to your account, keeping your existing account data.</T>
+    {canPromoteSignIn(model.namespace)
+      ? <AppleSignIn />
       : !signedIn && <T style={s.muted}>Apple sync needs an iOS build with your Supabase project configured. Local use is fully available.</T>}
-    {signedIn && <><Button title="Sync now" icon="arrow.triangle.2.circlepath" loading={model.busy} onPress={() => void model.syncNow()} /><Button secondary title="Import this device's guest trips" icon="square.and.arrow.down" onPress={() => setConfirmImport(true)} /><Button secondary title="Sign out" icon="rectangle.portrait.and.arrow.right" onPress={() => setConfirmSignout(true)} /></>}
+    {signedIn && <><Button title="Sync now" icon="arrow.triangle.2.circlepath" onPress={() => model.syncNow()} /><Button secondary title="Sign out" icon="rectangle.portrait.and.arrow.right" onPress={() => setConfirmSignout(true)} /></>}
   </Card>
-    {confirmImport && signedIn && <Card><T>Add this device's guest trips to your Apple account? Guest originals remain on this device until you erase them.</T><Button title="Import and sync" onPress={() => void model.attempt(async () => { await importGuest(model.namespace); await model.reload(); setConfirmImport(false); await model.syncNow(); })} /><Button secondary title="Not now" onPress={() => setConfirmImport(false)} /></Card>}
-    {confirmSignout && <Card><T>Sign out? Local account records remain protected in their own namespace. They are never uploaded to a different account. Sync or export first if changes are pending.</T><Button destructive title="Sign out of this device" onPress={() => void model.attempt(async () => { await clearWidget(); const { error } = await supabase().auth.signOut({ scope: 'local' }); if (error) throw error; setConfirmSignout(false); })} /><Button secondary title="Cancel" onPress={() => setConfirmSignout(false)} /></Card>}
+    {confirmSignout && <Card><T>Sign out? Local account records remain protected in their own namespace. They are never uploaded to a different account. Sync or export first if changes are pending.</T><Button destructive title="Sign out of this device" onPress={() => model.attempt(async () => { await clearWidget(); const { error } = await supabase().auth.signOut({ scope: 'local' }); if (error) throw error; setConfirmSignout(false); })} /><Button secondary title="Cancel" onPress={() => setConfirmSignout(false)} /></Card>}
     {model.conflict && <Card><Title>Sync conflict.</Title><T style={s.muted}>Local version (export before replacing):</T><T selectable style={s.small}>{JSON.stringify(model.conflict.local, null, 2)}</T><T style={s.muted}>Other device:</T><T selectable style={s.small}>{JSON.stringify(model.conflict.remote, null, 2)}</T>
-      <Button secondary title="Export local version" icon="square.and.arrow.up" onPress={() => void model.attempt(() => shareTextFile('pouchy-conflict.json', JSON.stringify(model.conflict!.local, null, 2), 'application/json'))} />
-      <Button title="Use other device's version" onPress={() => void model.attempt(async () => { await acceptRemote(model.namespace, model.conflict!); await model.reload(); await model.syncNow(); })} />
+      <Button secondary title="Export local version" icon="square.and.arrow.up" onPress={() => model.attempt(() => shareTextFile('pouchy-conflict.json', JSON.stringify(model.conflict!.local, null, 2), 'application/json'))} />
+      <Button title="Use other device's version" onPress={() => model.attempt(async () => { await acceptRemote(model.namespace, model.conflict!); await model.reload(); await model.syncNow(); })} />
       <T style={s.muted}>Replacing also discards later pending edits to this record. Export first to retain them.</T></Card>}
     <Label>Conversion defaults</Label><CurrencyPicker label="Home currency" value={model.preferences.home} onChange={home => void model.attempt(() => model.updatePreferences({ home }))} />
     <T style={s.muted}>Used for new trips and Everyday spending. Existing trips retain their home currency and historical totals. Fee settings are in Convert &gt; Rate details.</T>
@@ -61,7 +58,7 @@ export function SettingsScreen() {
       <ListRow destructive icon="trash.fill" title={signedIn ? 'Delete account and data' : 'Erase guest data on this device'} onPress={() => setConfirmDelete(true)} />
     </Group>
     {confirmDelete && <Card><T>{signedIn ? 'Permanently delete your cloud account and its records, then erase this account on this device? Other offline devices clear on their next sign-in check. Apple reauthentication is required.' : 'Permanently erase guest trips, expenses, and preferences on this device? Export a copy first. This cannot be undone.'}</T>
-      <Button destructive title="Permanently delete" loading={model.busy} onPress={() => void model.attempt(async () => {
+      <Button destructive title="Permanently delete" onPress={() => model.attempt(async () => {
         const namespace = model.namespace;
         await clearWidget();
         if (signedIn) await deleteAccount();

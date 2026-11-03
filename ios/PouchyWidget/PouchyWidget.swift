@@ -28,8 +28,18 @@ struct TripCard: Decodable {
   let categories: [CategorySpend]
   let flags: [String]?
 }
+struct EverydayDay: Decodable {
+  let date: String
+  let value: Double
+  let count: Int
+}
+struct Everyday: Decodable {
+  let home: String
+  let days: [EverydayDay]
+}
 struct Snapshot: Decodable {
   let version: Int
+  let everyday: Everyday?
   let source: String
   let home: String
   let tripId: String
@@ -126,6 +136,7 @@ struct Entry: TimelineEntry {
   var pro = false
   var rate: RateInfo?
   var trip: TripCard?
+  var everyday: Everyday?
   enum Load { case missing, unreadable, ready }
 }
 private struct RateResponse: Decodable {
@@ -185,10 +196,29 @@ extension Entry {
   static let sample = Entry(load: .ready, pro: true,
     rate: RateInfo(source: "JPY", home: "SGD", tint: "#D02F45", quote: Quote(value: 0.0089, date: ""), flags: ["jp", "sg"]),
     trip: TripCard(id: "", name: "Eight days in Japan", tint: "#D02F45", home: "SGD", stage: "active", status: "Day 3 of 8",
-                   dates: "", spend: "SGD 412.60", daily: "SGD 84.10", categories: [CategorySpend(name: "Food", amount: "SGD 168.20")], flags: ["jp"]))
+                   dates: "", spend: "SGD 412.60", daily: "SGD 84.10", categories: [CategorySpend(name: "Food", amount: "SGD 168.20")], flags: ["jp"]),
+    everyday: Everyday(home: "SGD", days: [18.4, 6.2, 32.9, 0, 12.5, 44.1, 23.8].enumerated().map { i, value in
+      EverydayDay(date: dayKey(Calendar.current.date(byAdding: .day, value: i - 6, to: .now)!), value: value, count: value > 0 ? 2 : 0)
+    }))
 }
 
-// MARK: - Look
+struct EverydayProvider: TimelineProvider {
+  func placeholder(in context: Context) -> Entry { .sample }
+  func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(context.isPreview ? .sample : load(.now)) }
+  // A second entry at midnight starts the new day at zero even if Pouchy isn't opened.
+  func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+    let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(86400))
+    completion(Timeline(entries: [load(.now), load(midnight)], policy: .atEnd))
+  }
+  private func load(_ date: Date) -> Entry {
+    switch Store.load() {
+    case .missing: return Entry(date: date)
+    case .unreadable: return Entry(date: date, load: .unreadable)
+    case .ready(let snapshot): return Entry(date: date, load: .ready, pro: snapshot.pro, everyday: snapshot.everyday)
+    }
+  }
+}
+
 
 private func poppins(_ weight: String, _ size: CGFloat) -> Font { .custom("Poppins-\(weight)", size: size) }
 
@@ -496,6 +526,96 @@ struct TripView: View {
   }
 }
 
+// MARK: - Everyday widget
+
+private func dayKey(_ date: Date) -> String {
+  let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+  return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+}
+private struct Day: Identifiable {
+  let id: String
+  let initial: String
+  let value: Double
+  let count: Int
+  let today: Bool
+}
+// The week ending on the entry's own day, so a stale snapshot still rolls over at midnight.
+private func week(_ everyday: Everyday, ending date: Date) -> [Day] {
+  let calendar = Calendar.current
+  return (0..<7).map { i in
+    let day = calendar.date(byAdding: .day, value: i - 6, to: date)!
+    let key = dayKey(day)
+    let saved = everyday.days.first { $0.date == key }
+    return Day(id: key, initial: day.formatted(.dateTime.weekday(.narrow)), value: saved?.value ?? 0, count: saved?.count ?? 0, today: i == 6)
+  }
+}
+private struct TodayBlock: View {
+  let home: String
+  let today: Day
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Eyebrow(text: "Everyday", symbol: "creditcard.fill")
+      Spacer(minLength: 0)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Today").font(poppins("Regular", 11)).foregroundStyle(.white.opacity(0.85))
+        Text(money(today.value, home)).font(poppins("SemiBold", 24)).foregroundStyle(.white)
+          .minimumScaleFactor(0.5).lineLimit(1).contentTransition(.numericText(value: today.value)).privacySensitive()
+        Text(today.count == 0 ? "Nothing yet" : today.count == 1 ? "1 purchase" : "\(today.count) purchases")
+          .font(poppins("Regular", 10)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+      }.frame(maxWidth: .infinity, alignment: .leading).frosted()
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+private struct WeekChart: View {
+  let home: String
+  let days: [Day]
+  var body: some View {
+    let peak = max(days.map(\.value).max() ?? 0, 0.01)
+    VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: 0) {
+        Text("Last 7 days").font(poppins("Regular", 10)).foregroundStyle(.white.opacity(0.75))
+        Text(money(days.reduce(0) { $0 + $1.value }, home)).font(poppins("SemiBold", 15)).foregroundStyle(.white)
+          .minimumScaleFactor(0.6).lineLimit(1).privacySensitive()
+      }
+      HStack(alignment: .bottom, spacing: 6) {
+        ForEach(days) { day in
+          VStack(spacing: 4) {
+            GeometryReader { box in
+              // Empty days keep a short stub so the week still reads as seven slots.
+              Capsule().fill(.white.opacity(day.today ? 1 : 0.45))
+                .frame(height: max(4, box.size.height * day.value / peak)).frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            Text(day.initial).font(poppins(day.today ? "SemiBold" : "Regular", 9)).foregroundStyle(.white.opacity(day.today ? 1 : 0.7))
+          }.frame(maxWidth: .infinity)
+        }
+      }.frame(maxHeight: .infinity).privacySensitive()
+    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).frosted()
+  }
+}
+struct EverydayView: View {
+  @Environment(\.widgetFamily) var family
+  let entry: Entry
+  var body: some View {
+    content
+      .widgetURL(URL(string: "pouchy://everyday"))
+      .containerBackground(for: .widget) { Backdrop(hex: nil) }
+  }
+  @ViewBuilder private var content: some View {
+    if let everyday = entry.everyday {
+      let days = week(everyday, ending: entry.date)
+      if family == .systemMedium {
+        HStack(spacing: 16) { TodayBlock(home: everyday.home, today: days[6]); WeekChart(home: everyday.home, days: days) }
+      } else {
+        TodayBlock(home: everyday.home, today: days[6])
+      }
+    } else if entry.load == .ready {
+      Message(title: "Open Pouchy", detail: "to start tracking everyday spending.")
+    } else {
+      emptyMessage(entry)
+    }
+  }
+}
+
 // MARK: - Widgets
 
 struct RateWidget: Widget {
@@ -517,10 +637,20 @@ struct TripWidget: Widget {
       .supportedFamilies([.systemSmall, .systemMedium])
   }
 }
+struct EverydayWidget: Widget {
+  let kind = "PouchyEveryday"
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: EverydayProvider()) { EverydayView(entry: $0) }
+      .configurationDisplayName("Everyday")
+      .description("Today\u{2019}s spending outside your trips. Medium adds the last 7 days.")
+      .supportedFamilies([.systemSmall, .systemMedium])
+  }
+}
 @main
 struct PouchyWidgets: WidgetBundle {
   var body: some Widget {
     RateWidget()
     TripWidget()
+    EverydayWidget()
   }
 }

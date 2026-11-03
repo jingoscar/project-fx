@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 import UserNotifications
 
-// Runs from a Wallet "Transaction" automation without opening Pouchy; the app imports the inbox on its next launch.
+// Runs from a Wallet automation without opening Pouchy; the app imports the inbox on its next launch.
 struct LogExpenseIntent: AppIntent {
   static let title: LocalizedStringResource = "Log Expense"
   static let description = IntentDescription("Adds a purchase to Pouchy. Use it in a Wallet transaction automation, passing the Amount and Merchant.")
@@ -38,6 +38,7 @@ struct LogExpenseIntent: AppIntent {
     let content = UNMutableNotificationContent()
     content.title = "Logged in Pouchy"
     content.body = [amount, merchant].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ") + ". Tap to review."
+    content.userInfo = ["url": "pouchy://logged?expense=\(id)"]
     try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     return .result(dialog: "Logged \(amount).")
   }

@@ -5,7 +5,7 @@ import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import { z } from 'zod';
 import { recordSchema } from '../domain';
-import { exclusive, operationSchema } from '../data/repository';
+import { exclusive, importGuest, operationSchema } from '../data/repository';
 import { readPrefix, writeAtomic, type Write } from '../data/storage';
 import { UserError } from '../errors';
 
@@ -33,6 +33,7 @@ export async function signIn() {
   const { data, error } = await supabase().auth.signInWithIdToken({ provider: 'apple', token: credential.identityToken, nonce });
   if (error) throw error;
   if (!data.user) throw new UserError('Sign-in didn\u2019t finish. Please try again.');
+  await importGuest(data.user.id);
   return data.user.id;
 }
 export async function deleteAccount() {

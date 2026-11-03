@@ -1,20 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import type { RouteProp } from '@react-navigation/native';
 import Animated, { Easing, FadeIn, FadeInDown, FadeInUp, FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Decimal from 'decimal.js';
-import { amount as digitsOnly, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
+import { amount as digitsOnly, boardRate, currencyCodes, currencyNames, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
 import { useModelContext } from '../model';
 import { inputMessage, report } from '../errors';
 import { useRate } from '../hooks';
 import { cachedRate } from '../services/rates';
 import { widgetSnapshot, widgetSources } from '../widget';
 import { navigation, type Tabs } from '../navigation';
-import { Button, Card, EASE_OUT, Field, Hero, Icon, Label, Page, Press, ProTag, Sheet, T, Title, fonts, haptic, useTheme } from '../ui';
+import { Button, Card, EASE_OUT, Field, Group, Hero, Icon, Label, Page, Press, ProTag, Sheet, T, Title, fonts, haptic, useTheme } from '../ui';
 import { tripTint } from '../tint';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Flag } from '../components/Flag';
+import { RateChart } from '../components/RateChart';
 import { ERASE, Keypad, THOUSAND } from '../components/Keypad';
 import { travelNative } from '../../modules/travel-native';
 
@@ -42,7 +43,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   const swapped = swaps % 2 === 1;
   const from = swapped ? target : source;
   const to = swapped ? source : target;
-  const { rate: reference, message, refresh } = useRate(source, target);
+  const { rate: reference, message, loading: checking, refresh } = useRate(source, target);
   const rate = manual?.source === source && manual.home === target ? manual : reference;
   const reduced = useReducedMotion();
   const nudge = useSharedValue(0);
@@ -168,6 +169,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
         <AlsoIn source={source} exclude={[source, target]} minor={foreign} fee={fee} />
       </Animated.View>}
     </Card>
+    {model.pro && <FavouriteRates to={to} from={from} tint={tint} onPick={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />}
     {inputError ? <T accessibilityRole="alert" style={[s.small, { color: c.danger, paddingHorizontal: 4 }]}>{inputError}</T> : null}
     <View style={{ flexGrow: 1, flexBasis: 0 }} />
     <Keypad decimal={decimal} tint={tint} onKey={pressKey} onClear={() => { if (amount) { haptic('stamp'); setAmount(''); } }} />
@@ -181,6 +183,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
           <T style={[s.small, s.white]}>{`Observation: ${rate.date}\nChecked: ${new Date(rate.fetchedAt).toLocaleString()}`}</T>
         </> : <T style={[s.subtitle, s.white]}>No saved rate for this pair.</T>}
       </Hero>
+      {!sameCurrency && <RateChart source={source} home={target} />}
       <T style={s.muted}>Card issuers and cash counters can differ. This app cannot determine whether a product is fairly priced or a merchant is honest.</T>
       <Card>
         <Field label={`Manual rate: ${target} per 1 ${source}`} value={manualText} onChangeText={setManualText} keyboardType="decimal-pad" />
@@ -189,7 +192,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
           setDetails(false);
         })} />
         {manual && <Button secondary title="Return to provider rate" onPress={() => { setManual(null); refresh(); }} />}
-        <Button secondary icon="arrow.clockwise" title="Refresh daily reference" onPress={refresh} />
+        <Button secondary icon="arrow.clockwise" title="Refresh daily reference" loading={checking} onPress={refresh} />
       </Card>
       <Card>
         <Field label="Fee estimate, 0 to 25 percent" value={fee} keyboardType="decimal-pad" onChangeText={next => {
@@ -201,7 +204,6 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
         <Field label={`Merchant's quoted ${target} total (optional)`} value={merchantQuote} onChangeText={setMerchantQuote} keyboardType="decimal-pad" />
         {comparison ? <T style={s.muted}>{comparison}</T> : <T style={s.muted}>Enter a price first to compare a merchant's {target} quote.</T>}
       </Card>
-      <Button title="Done" onPress={() => setDetails(false)} />
       {model.error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{model.error.message}</T> : null}
     </Page></Sheet>
   </Page>;
@@ -236,7 +238,74 @@ function AlsoInRow({ source, target, minor, fee }: { source: Currency; target: C
     <T numberOfLines={1} style={{ fontWeight: '600', fontVariant: ['tabular-nums'] }}>{value}</T>
   </View>;
 }
+// Pro: a board of reference rates from each starred currency into the current target. Tap one to convert from it.
+// Fixed height, so loading and errors never shift the keypad.
+function FavouriteRates({ to, from, tint, onPick }: { to: Currency; from: Currency; tint: string; onPick: (code: Currency) => void }) {
+  const model = useModelContext();
+  const { c } = useTheme();
+  const [editing, setEditing] = useState(false);
+  const shown = model.preferences.favorites.filter(code => code !== to);
+  return <View style={styles.board}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }}
+      contentContainerStyle={{ gap: 8, paddingHorizontal: 20 }}>
+      <Press scale={0.95} accessibilityRole="button" accessibilityLabel="Edit favourite rates" onPress={() => { haptic('select'); setEditing(true); }}>
+        <View style={[styles.tile, styles.edit, { backgroundColor: c.surface, borderColor: c.line }]}>
+          <Icon name={shown.length ? 'pencil' : 'plus'} size={15} color={c.accent} fallback={shown.length ? '\u270e' : '+'} />
+        </View>
+      </Press>
+      {shown.map(code => <FavouriteRate key={code} source={code} home={to} active={code === from} tint={tint} onPress={() => { haptic('select'); onPick(code); }} />)}
+    </ScrollView>
+    <FavouritesSheet visible={editing} onClose={() => setEditing(false)} />
+  </View>;
+}
+function FavouriteRate({ source, home, active, tint, onPress }: { source: Currency; home: Currency; active: boolean; tint: string; onPress: () => void }) {
+  const { c } = useTheme();
+  const { rate } = useRate(source, home);
+  const quote = rate ? boardRate(rate.value) : null;
+  return <Press accessibilityRole="button" accessibilityState={{ selected: active }}
+    accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}` : `${source} to ${home}, rate unavailable`}
+    accessibilityHint={`Converts from ${source}`} onPress={onPress}>
+    <View style={[styles.tile, { backgroundColor: c.surface, borderColor: active ? tint : c.line }]}>
+      <Flag code={source} size={26} />
+      <View>
+        <T style={[styles.tileLabel, { color: c.muted }]}>{quote?.unit ?? 1} {source}</T>
+        <T style={styles.tileValue}>{quote?.value ?? '\u2014'}<T style={[styles.tileLabel, { color: c.muted }]}> {home}</T></T>
+      </View>
+    </View>
+  </Press>;
+}
+function FavouritesSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const model = useModelContext();
+  const { c, s } = useTheme();
+  // Local draft so quick successive taps build on each other instead of on a not-yet-saved preference.
+  const [draft, setDraft] = useState(model.preferences.favorites);
+  useEffect(() => { if (visible) setDraft(model.preferences.favorites); }, [visible]);
+  function toggle(code: Currency) {
+    haptic('select');
+    const next = draft.includes(code) ? draft.filter(f => f !== code) : [...draft, code];
+    setDraft(next);
+    void model.attempt(() => model.updatePreferences({ favorites: next }), 'storage');
+  }
+  return <Sheet visible={visible} onClose={onClose}><Page>
+    <Title>Favourite rates.</Title>
+    <T style={s.muted}>Shown on Convert. They also lead the currency picker and feed your widgets.</T>
+    <Group>{currencyCodes.map(code => {
+      const on = draft.includes(code);
+      return <Pressable key={code} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${code}, ${currencyNames[code]}`}
+        onPress={() => toggle(code)} style={({ pressed }) => [s.listRow, pressed && { backgroundColor: c.fill }]}>
+        <Flag code={code} />
+        <View style={{ flex: 1 }}><T style={{ fontWeight: '600' }}>{code}</T><T style={s.muted}>{currencyNames[code]}</T></View>
+        <Icon name={on ? 'checkmark.circle.fill' : 'circle'} size={22} color={on ? c.accent : c.line} fallback={on ? '\u2713' : '\u25cb'} />
+      </Pressable>;
+    })}</Group>
+  </Page></Sheet>;
+}
 const styles = StyleSheet.create({
+  board: { height: 56 },
+  tile: { height: 56, borderRadius: 18, borderCurve: 'continuous', borderWidth: 1, paddingLeft: 10, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  edit: { width: 48, paddingLeft: 0, paddingRight: 0, justifyContent: 'center' },
+  tileLabel: { fontSize: 11, lineHeight: 14, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  tileValue: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 21, letterSpacing: -0.3, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10 },
   amount: { fontFamily: fonts.semibold, fontSize: 38, lineHeight: 46, letterSpacing: -1.2, fontVariant: ['tabular-nums'], textAlign: 'right', padding: 0 },
   seam: { flexDirection: 'row', alignItems: 'center' },

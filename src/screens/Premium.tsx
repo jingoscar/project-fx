@@ -21,18 +21,18 @@ import { Flag } from '../components/Flag';
 import { ScreenHeader } from '../components/ScreenHeader';
 import type { SFSymbol } from 'expo-symbols';
 
-const pillars: { reason: ProReason | 'widgets' | 'export'; icon: SFSymbol; title: string; text: string }[] = [
+const pillars: { reason: ProReason | 'widgets'; icon: SFSymbol; title: string; text: string }[] = [
   { reason: 'trips', icon: 'infinity', title: 'Unlimited trips', text: `Free includes ${freeTripLimit} trips. Pro has no limit.` },
   { reason: 'map', icon: 'globe.americas.fill', title: 'Your world map', text: 'Countries fill in as you travel, with continents and days away.' },
   { reason: 'story', icon: 'play.rectangle.fill', title: 'Trip stories', text: 'An animated recap and three private share-card designs.' },
   { reason: 'pace', icon: 'gauge.with.needle.fill', title: 'Budget pacing', text: 'A daily allowance, an honest pace check and category budgets.' },
   { reason: 'multi', icon: 'square.stack.3d.up.fill', title: 'Every price, four ways', text: 'See a price in your starred currencies at a glance.' },
   { reason: 'widgets', icon: 'lock.rectangle.stack.fill', title: 'Lock Screen and large widgets', text: 'Rate, trip spend and daily allowance where you glance.' },
-  { reason: 'export', icon: 'tablecells.fill', title: 'CSV exports', text: 'A formatted spreadsheet of any trip.' },
+  { reason: 'export', icon: 'square.and.arrow.up.fill', title: 'PDF and CSV exports', text: 'A clean report or spreadsheet of any trip or your everyday spending.' },
 ];
 const headlines: Record<ProReason | 'default', string> = {
   default: 'Beyond\nthe numbers.', trips: 'Every trip.\nNo limit.', map: 'Your world,\nfilled in.', story: 'Relive\nevery trip.',
-  pace: 'Know your\ndaily pace.', multi: 'One price.\nFour currencies.',
+  pace: 'Know your\ndaily pace.', multi: 'One price.\nFour currencies.', export: 'Take your\nrecords anywhere.',
 };
 
 export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
@@ -47,7 +47,7 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
     let active = true;
     if (!travelNative) { setStatus('Purchases are available in the Pouchy iOS build, not this browser or Expo Go.'); return; }
     travelNative.product().then(product => { if (active) { setPrice(product.price); setStatus('One-time purchase. No subscription.'); } })
-      .catch(e => { const issue = report(e, 'purchase'); if (active) setStatus(issue ? 'The App Store isn\u2019t reachable right now. Try again later.' : ''); });
+      .catch(e => { const issue = report(e, 'purchase'); if (active) setStatus(String(e?.message).includes('not available from the App Store') ? 'Pro isn\u2019t on sale in the App Store yet.' : issue ? 'The App Store isn\u2019t reachable right now. Try again later.' : ''); });
     return () => { active = false; };
   }, []);
   // The particles re-form from "Pro" into the Pouchy mascot the moment Pro is active: the one celebratory beat.
@@ -69,7 +69,7 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
     </View>)}</Group>
     <T style={s.muted}>{status}</T>
     {model.pro ? <Card style={s.row}><Icon name="checkmark.seal.fill" size={20} color={c.success} /><T style={{ flex: 1 }}>{devPro ? 'Pro is unlocked for development testing. Release builds ignore this.' : 'Pro is active on this App Store account.'}</T></Card> :
-      <Button title={price ? `Unlock Pro - ${price}` : 'Pro currently unavailable'} icon="sparkles" tint={ELECTRIC} disabled={!price} loading={model.busy} onPress={() => void model.attempt(async () => {
+      <Button title={price ? `Unlock Pro - ${price}` : 'Pro currently unavailable'} icon="sparkles" tint={ELECTRIC} disabled={!price} onPress={() => model.attempt(async () => {
         const result = await requireTravelNative().purchase();
         if (result === 'pending') setStatus('Waiting for Apple approval. Nothing is unlocked until the purchase is verified.');
         else if (result === 'cancelled') setStatus('Purchase cancelled. Your free features are unchanged.');
@@ -80,7 +80,7 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
         }
         else throw new UserError('Apple couldn\u2019t activate Pro yet. Please try Restore purchases.');
       }, 'purchase')} />}
-    <Button secondary title="Restore purchases" icon="arrow.clockwise" loading={model.busy} onPress={() => void model.attempt(async () => {
+    <Button secondary title="Restore purchases" icon="arrow.clockwise" onPress={() => model.attempt(async () => {
       const active = await requireTravelNative().restore(); model.setPro(active);
       setStatus(active ? 'Pro restored.' : 'No Pro purchase found for this App Store account.');
     }, 'purchase')} />
@@ -188,14 +188,14 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
         </View>}
       </View>
       <T style={s.muted}>Preview above. No merchant names or exact dates are shared. The trip name{places.length ? ' and destinations are' : ' is'} included.</T>
-      <Button title="Share image" icon="square.and.arrow.up" tint={tint} disabled={Platform.OS === 'web'} onPress={() => void model.attempt(async () => {
+      <Button title="Share image" icon="square.and.arrow.up" tint={tint} disabled={Platform.OS === 'web'} onPress={() => model.attempt(async () => {
         if (!model.pro) throw new UserError('Pro is required.');
         const uri = await captureRef(card, { format: 'png', quality: 1 });
         try { await Sharing.shareAsync(uri, { mimeType: 'image/png' }); } finally { const file = new File(uri); if (file.exists) file.delete(); }
       })} />
       {Platform.OS === 'web' && <T style={s.muted}>Image sharing is available in the iOS app.</T>}
     </>}
-    <Button secondary title="Export this trip as CSV" icon="tablecells" onPress={() => void model.attempt(async () => {
+    <Button secondary title="Export this trip as CSV" icon="tablecells" onPress={() => model.attempt(async () => {
       if (!model.pro) throw new UserError('Pro is required.');
       await shareTextFile(`pouchy-${trip.id}.csv`, csv(trip, expenses), 'text/csv');
     })} />

@@ -17,7 +17,10 @@ type TravelNative = {
   clearInbox(ids: string[]): Promise<void>;
   setAutoLog(on: boolean): Promise<void>;
   requestNotifications(): Promise<boolean>;
+  // The pouchy:// link from the last tapped Pouchy notification, cleared once read.
+  takeNotificationLink(): string | null;
   addListener(event: 'entitlementChanged', listener: (event: { active: boolean }) => void): EventSubscription;
+  addListener(event: 'notificationOpened', listener: () => void): EventSubscription;
 };
 export const travelNative = requireOptionalNativeModule<TravelNative>('TravelNative');
 export function requireTravelNative() {

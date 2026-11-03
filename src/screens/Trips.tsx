@@ -4,19 +4,23 @@ import { type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { BlurView } from 'expo-blur';
 import { randomUUID } from 'expo-crypto';
 import Decimal from 'decimal.js';
-import { adjustTripRange, amount, categories, categoryTotals, dateFromISO, finishDate, formatDay, freeTripLimit, localDate, major, outsideTrip, money, pace, parseAmount, separator, total,
+import { adjustTripRange, amount, categories, categoryTotals, csv, dateFromISO, finishDate, formatDay, freeTripLimit, localDate, major, outsideTrip, money, pace, parseAmount, separator, total,
   tripCount, tripCountries, tripDays, tripSchema, tripStage, countryCurrencies, type Expense, type Pace, type Trip, type TripStage } from '../domain';
 import { countries, countryCodes, type CountryCode } from '../data/world';
 import { useModelContext } from '../model';
 import { UserError } from '../errors';
 import { navigation, openNewTrip, type Routes } from '../navigation';
 import { alpha, countryTint, tripColors, tripTint } from '../tint';
-import { Badge, Button, Card, Field, Group, Hero, Icon, Label, ListRow, Meter, Orbit, Page, Press, ProTag, Segmented, Stat, T, categorySymbols, haptic, useTheme } from '../ui';
+import { Badge, Button, Card, Field, Group, Hero, Icon, Label, ListRow, Meter, Orbit, Page, Press, ProTag, Segmented, Stat, T, categoryColors, categorySymbols, haptic, useTheme } from '../ui';
 import { possibleDuplicate } from '../autolog';
 import { CurrencyPicker } from '../components/CurrencyPicker';
+import { AppleSignIn, canPromoteSignIn } from '../components/AppleSignIn';
 import { backgroundUri, backgroundsSupported, dropBackground, keepBackground, pickBackground } from '../services/backgrounds';
 import { Flag } from '../components/Flag';
 import { DateField } from '../components/DateField';
+import type { HeaderAction } from '../components/ScreenHeader';
+import { sharePdf, shareTextFile } from '../services/export';
+import { reportHtml } from '../report';
 import { MultiPicker } from '../components/MultiPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { WorldMap } from '../components/WorldMap';
@@ -47,14 +51,30 @@ export function TripScreen() {
   useEffect(() => setLedger(model.preferences.ledger), [model.preferences.ledger]);
   const trip = model.records.find((r): r is Trip => r.kind === 'trip' && !r.deleted && r.id === model.preferences.activeTrip);
   const shown = ledger === 'trip' ? trip : undefined;
+  const exporter = ledger === 'everyday' || shown ? exportAction(model, shown) : null;
   return <Page tint={shown ? tripTint(shown) : undefined}>
     <ScreenHeader title={ledger === 'everyday' ? 'Everyday.' : trip ? 'Your trip.' : 'Your next trip.'}
-      actions={shown ? [{ label: 'Edit trip', icon: 'pencil', onPress: () => navigation.navigate('TripEdit', { id: shown.id }) }] : []} />
+      actions={[...exporter ? [exporter] : [], ...shown ? [{ label: 'Edit trip', icon: 'pencil' as const, onPress: () => navigation.navigate('TripEdit', { id: shown.id }) }] : []]} />
     <Segmented options={ledgers} value={ledger} onChange={next => {
       setLedger(next); model.updatePreferences({ ledger: next }).catch(e => model.setError(e, 'storage'));
     }} />
     {ledger === 'everyday' ? <EverydayLedger /> : trip ? <TripLedger trip={trip} /> : <NoTrip />}
   </Page>;
+}
+// Pro-only. Everyone sees the menu so the feature is discoverable; picking an item without Pro opens the paywall.
+function exportAction(model: ReturnType<typeof useModelContext>, trip: Trip | undefined): HeaderAction {
+  const expenses = model.records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === (trip?.id ?? null));
+  const home = trip?.home ?? model.preferences.home;
+  const dates = expenses.map(e => e.date).sort();
+  const file = (trip?.name ?? 'Everyday').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'Pouchy';
+  const run = (work: () => Promise<void>) => model.pro ? void model.attempt(work) : navigation.navigate('Pro', { reason: 'export' });
+  return { label: 'Export', icon: 'square.and.arrow.up', onPress: () => {}, menu: [
+    { label: 'PDF report', icon: 'doc.richtext', onPress: () => run(() => sharePdf(`${file}.pdf`, reportHtml({
+      title: trip?.name ?? 'Everyday spending', home, expenses, monthly: !trip,
+      subtitle: trip ? `${formatDay(trip.start)} \u2013 ${formatDay(trip.end)}` : dates.length ? `${formatDay(dates[0])} \u2013 ${formatDay(dates[dates.length - 1])}` : 'No purchases yet',
+    }))) },
+    { label: 'Spreadsheet (CSV)', icon: 'tablecells', onPress: () => run(() => shareTextFile(`${file}.csv`, csv({ home }, expenses), 'text/csv')) },
+  ] };
 }
 const ledgers = [{ value: 'trip' as const, title: 'Trip' }, { value: 'everyday' as const, title: 'Everyday' }];
 function NoTrip() {
@@ -110,19 +130,7 @@ function TripLedger({ trip }: { trip: Trip }) {
     {!!missing && <T accessibilityRole="alert" style={[s.muted, { color: c.danger }]}>{missing} unconverted expense(s) excluded from this total. Open them to add a rate.</T>}
     <Button title="Add expense" icon="plus" tint={tint} onPress={() => navigation.navigate('Main', { screen: 'Convert' })} />
     {trip.budget !== null && <PaceCard trip={trip} spent={spent} expenses={expenses} tint={tint} />}
-    {!!spread.length && <Card style={{ gap: 14 }}>
-      <Label>Where it went</Label>
-      <View style={{ flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', gap: 2 }}>
-        {spread.map(({ category, spent: part }, i) => <View key={category} style={{ flex: new Decimal(part).toNumber(), backgroundColor: alpha(tint, Math.max(0.25, 1 - i * 0.16)) }} />)}
-      </View>
-      {spread.map(({ category, spent: part }, i) => <View key={category} style={s.row}>
-        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: alpha(tint, Math.max(0.25, 1 - i * 0.16)) }} />
-        <Icon name={categorySymbols[category]} size={14} color={c.muted} />
-        <T style={{ flex: 1 }}>{category}</T>
-        <T style={[s.muted, { fontVariant: ['tabular-nums'] }]}>{new Decimal(part).div(spent).mul(100).toFixed(0)}%</T>
-        <T style={{ fontWeight: '600', fontVariant: ['tabular-nums'], minWidth: 96, textAlign: 'right' }}>{money(part, trip.home)}</T>
-      </View>)}
-    </Card>}
+    <Spread spread={spread} spent={spent} home={trip.home} />
     <Press onPress={() => { haptic('select'); if (model.pro) navigation.navigate('Story', { tripId: trip.id }); else navigation.navigate('Pro', { reason: 'story' }); }}
       accessibilityRole="button" accessibilityLabel="Your trip story">
       <Hero style={[s.row, { padding: 18 }]}>
@@ -141,7 +149,7 @@ function TripLedger({ trip }: { trip: Trip }) {
       <Group>{day.items.map(e => <ExpenseRow key={e.id} expense={e} home={trip.home} duplicate={possibleDuplicate(e, model.records)} />)}</Group>
     </View>)}
     <Button secondary title={trip.completed ? 'Reopen trip' : 'Finish trip'} icon={trip.completed ? 'arrow.uturn.backward' : 'flag.checkered'} onPress={() => setConfirmFinish(true)} />
-    {confirmFinish && <Card><T>{trip.completed ? 'Reopen this trip for more expenses?' : `Finish this trip on ${formatDay(finishDate(trip))}? Your records remain editable and free to read.${tripCountries(trip).length ? '' : ' Add destinations in Edit trip to see it on your Passport map.'}`}</T><Button title="Confirm" onPress={() => void model.attempt(async () => {
+    {confirmFinish && <Card><T>{trip.completed ? 'Reopen this trip for more expenses?' : `Finish this trip on ${formatDay(finishDate(trip))}? Your records remain editable and free to read.${tripCountries(trip).length ? '' : ' Add destinations in Edit trip to see it on your Passport map.'}`}</T><Button title="Confirm" onPress={() => model.attempt(async () => {
       await model.save(trip.completed ? { ...trip, completed: false } : { ...trip, completed: true, end: finishDate(trip) }); setConfirmFinish(false); await model.syncNow();
     })} /><Button secondary title="Cancel" onPress={() => setConfirmFinish(false)} /></Card>}
   </>;
@@ -190,15 +198,7 @@ function EverydayLedger() {
         <Icon name="chevron.right" size={13} color={c.muted} fallback={'\u203a'} />
       </Card>
     </Press>}
-    {!!spread.length && <Card style={{ gap: 14 }}>
-      <Label>Where it went</Label>
-      {spread.map(({ category, spent: part }) => <View key={category} style={s.row}>
-        <Icon name={categorySymbols[category]} size={14} color={c.muted} />
-        <T style={{ flex: 1 }}>{category}</T>
-        <T style={[s.muted, { fontVariant: ['tabular-nums'] }]}>{new Decimal(part).div(spent).mul(100).toFixed(0)}%</T>
-        <T style={{ fontWeight: '600', fontVariant: ['tabular-nums'], minWidth: 96, textAlign: 'right' }}>{money(part, home)}</T>
-      </View>)}
-    </Card>}
+    <Spread spread={spread} spent={spent} home={home} />
     {!!expenses.length && <Field label="Find an expense" value={filter} onChangeText={setFilter} placeholder="Search" />}
     {!expenses.length && <T style={s.muted}>Groceries, coffee, the commute. Spending outside your trips lives here.</T>}
     {byDay.map(day => <View key={day.date} style={{ gap: 8 }}>
@@ -208,12 +208,28 @@ function EverydayLedger() {
     </View>)}
   </>;
 }
+function Spread({ spread, spent, home }: { spread: ReturnType<typeof categoryTotals>; spent: string; home: Trip['home'] }) {
+  const { s } = useTheme();
+  if (!spread.length) return null;
+  return <Card style={{ gap: 14 }}>
+    <Label>Where it went</Label>
+    <View style={{ flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', gap: 2 }}>
+      {spread.map(({ category, spent: part }) => <View key={category} style={{ flex: new Decimal(part).toNumber(), backgroundColor: categoryColors[category] }} />)}
+    </View>
+    {spread.map(({ category, spent: part }) => <View key={category} style={s.row}>
+      <Icon name={categorySymbols[category]} size={14} color={categoryColors[category]} />
+      <T style={{ flex: 1 }}>{category}</T>
+      <T style={[s.muted, { fontVariant: ['tabular-nums'] }]}>{new Decimal(part).div(spent).mul(100).toFixed(0)}%</T>
+      <T style={{ fontWeight: '600', fontVariant: ['tabular-nums'], minWidth: 96, textAlign: 'right' }}>{money(part, home)}</T>
+    </View>)}
+  </Card>;
+}
 function ExpenseRow({ expense: e, home, duplicate }: { expense: Expense; home: Trip['home']; duplicate: boolean }) {
   const { c, s } = useTheme();
   return <Press scale={0.98} accessibilityRole="button" accessibilityLabel={`Edit ${e.name || e.category}${e.review ? ', needs a check' : ''}${duplicate ? ', possible duplicate' : ''}`}
     onPress={() => { haptic('select'); navigation.navigate('ExpenseEdit', { id: e.id }); }}>
     <View style={s.listRow}>
-      <Badge icon={categorySymbols[e.category]} />
+      <Badge icon={categorySymbols[e.category]} color={categoryColors[e.category]} />
       <View style={{ flex: 1, gap: 2 }}>
         <View style={s.row}><T numberOfLines={1} style={{ flex: 1, fontWeight: '600' }}>{e.name || e.category}</T>
           {e.review && <View style={[s.pill, { minHeight: 20, paddingHorizontal: 8, backgroundColor: alpha(c.accent, 0.14) }]}>
@@ -263,7 +279,7 @@ function PaceCard({ trip, spent, expenses, tint }: { trip: Trip; spent: string; 
         const used = new Decimal(b.budget).gt(0) ? new Decimal(b.spent).div(b.budget).mul(100).toNumber() : 100;
         const over = new Decimal(b.spent).gt(b.budget);
         return <View key={b.category} style={{ gap: 6 }}>
-          <View style={s.row}><View style={[s.row, { gap: 8 }]}><Icon name={categorySymbols[b.category]} size={14} color={c.muted} /><T>{b.category}</T></View>
+          <View style={s.row}><View style={[s.row, { gap: 8 }]}><Icon name={categorySymbols[b.category]} size={14} color={categoryColors[b.category]} /><T>{b.category}</T></View>
             <T style={[s.muted, { fontVariant: ['tabular-nums'] }, over && { color: c.danger }]}>{money(b.spent, trip.home)} / {money(b.budget, trip.home)}</T></View>
           <Meter value={used} color={over ? c.danger : tint} height={6} label={`${b.category} budget used`} />
         </View>;
@@ -422,7 +438,7 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
       {categories.map(cat => <Field key={cat} label={`${cat} in ${home}`} value={budgets[cat] ?? ''} keyboardType="decimal-pad"
         onChangeText={text => setBudgets(current => ({ ...current, [cat]: text }))} />)}
     </Card> : <Group><ListRow icon="slider.horizontal.3" title="Category budgets and daily pace" detail="Pro" onPress={() => navigation.navigate('Pro', { reason: 'pace' })} /></Group>}
-    <Button title="Save trip" icon="checkmark" tint={tint} loading={model.busy} onPress={() => void model.attempt(async () => {
+    <Button title="Save trip" icon="checkmark" tint={tint} onPress={() => model.attempt(async () => {
       // Re-checked at save: another device may have synced trips in while this form was open.
       if (!existing && !model.canCreateTrip) throw new UserError(`Free includes ${freeTripLimit} trips. Unlock Pro for unlimited trips.`);
       const parsedBudgets = Object.fromEntries(categories.flatMap(cat => budgets[cat]?.trim() ? [[cat, parseAmount(budgets[cat]!, home)]] : []));
@@ -436,6 +452,12 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
       if (existing?.background !== photo) dropBackground(existing?.background);
       nav.goBack(); await model.syncNow();
     })} />
+    {!existing && canPromoteSignIn(model.namespace) && <Card style={{ gap: 12 }}>
+      <View style={[s.row, { justifyContent: 'flex-start', alignItems: 'flex-start' }]}><Badge icon="icloud.fill" />
+        <View style={{ flex: 1, gap: 2 }}><T style={{ fontWeight: '600' }}>Back up your trips</T>
+          <T style={s.muted}>Sign in to keep every trip safe and on all your devices. Free and optional.</T></View></View>
+      <AppleSignIn />
+    </Card>}
     {model.error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{model.error.message}</T> : null}
   </Page>;
 }

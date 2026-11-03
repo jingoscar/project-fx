@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amount, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
+import { amount, boardRate, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
 
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.009', date: '2026-10-12', fetchedAt: '2026-10-12T00:00:00.000Z', provider: 'Frankfurter' };
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [], budgets: {} };
@@ -58,12 +58,17 @@ describe('money contract', () => {
     expect(output).toContain(`"'=HYPERLINK(""bad"")"`);
     expect(output).toContain('"21.60"');
     expect(output).toContain('"a,""b""\nc"');
+    const usd = csv({ home: 'SGD' }, [{ ...expense, rate: { ...rate, home: 'USD' }, homeAmount: '1600' }]);
+    expect(usd).toContain('"USD","16.00"');
   });
   it('only accepts Pouchy conversion deep links', () => {
     expect(parseLink('https://example.com/convert')).toBeNull();
-    expect(parseLink(`pouchy://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY' });
-    expect(parseLink(`pouchy://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null });
-    expect(parseLink('pouchy://convert?source=BAD&trip=bad')).toEqual({ screen: 'convert', trip: null, source: null });
+    expect(parseLink(`pouchy://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY', expense: null });
+    expect(parseLink(`pouchy://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null, expense: null });
+    expect(parseLink('pouchy://convert?source=BAD&trip=bad')).toEqual({ screen: 'convert', trip: null, source: null, expense: null });
+    expect(parseLink('pouchy://logged?expense=44444444-4444-4444-8444-44444444444A')).toMatchObject({ screen: 'logged', expense: '44444444-4444-4444-8444-44444444444a' });
+    expect(parseLink('pouchy://logged?expense=nope')).toMatchObject({ screen: 'logged', expense: null });
+    expect(parseLink('pouchy://everyday')).toMatchObject({ screen: 'everyday', trip: null });
   });
 });
 describe('passport', () => {
@@ -170,5 +175,15 @@ describe('budget pacing', () => {
     expect(pace(budgeted, '0', '2026-10-01')).toMatchObject({ daysLeft: 8, daily: '10000', status: 'upcoming' });
     expect(pace({ ...budgeted, completed: true }, '20000', '2026-10-20')).toMatchObject({ daysLeft: 0, daily: null, status: 'steady' });
     expect(pace(trip, '20000')).toBeNull();
+  });
+});
+
+describe('board rates', () => {
+  it('scales tiny rates to a readable unit and trims big ones', () => {
+    expect(boardRate('4.53592', 'en-US')).toEqual({ unit: '1', value: '4.536' });
+    expect(boardRate('0.025742', 'en-US')).toEqual({ unit: '100', value: '2.574' });
+    expect(boardRate('0.0000835', 'en-US')).toEqual({ unit: '100,000', value: '8.35' });
+    expect(boardRate('165.327', 'en-US')).toEqual({ unit: '1', value: '165' });
+    expect(boardRate('17234.5', 'en-US')).toEqual({ unit: '1', value: '17,235' });
   });
 });

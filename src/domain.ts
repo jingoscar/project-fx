@@ -141,6 +141,17 @@ export function amount(minor: string, currency: Currency, { compact = false, loc
   const grouped = Number.isSafeInteger(Number(whole)) ? numberFormat(locale, { maximumFractionDigits: 0 }).format(Number(whole)) : whole;
   return fraction === undefined ? grouped : `${grouped}${separator(locale)}${fraction}`;
 }
+// Board-style quote: scales the base unit by 10s until the figure reads at a glance (100 JPY = 2.574, not 1 JPY = 0.02574).
+export function boardRate(value: string, locale?: string) {
+  const rate = Number(value);
+  let unit = 1;
+  while (rate * unit < 1 && unit < 1e6) unit *= 10;
+  const quoted = rate * unit;
+  return {
+    unit: numberFormat(locale, {}).format(unit),
+    value: numberFormat(locale, { maximumFractionDigits: quoted >= 100 ? 0 : quoted >= 10 ? 2 : 3 }).format(quoted),
+  };
+}
 export function rateText(rate: Pick<Rate, 'source' | 'home' | 'value'>, locale?: string) {
   return `1 ${rate.source} = ${numberFormat(locale, { maximumSignificantDigits: 5 }).format(Number(rate.value))} ${rate.home}`;
 }
@@ -273,18 +284,22 @@ export function mrz({ nation, document, issued, expires, personal }: { nation: s
     `${docPart}${nationCode}${bornPart}<${untilPart}${extraPart}${mrzCheck(docPart + bornPart + untilPart + extraPart)}`,
   ];
 }
-export function csv(trip: Trip, expenses: Expense[]) {
+export function csv(ledger: Pick<Trip, 'home'>, expenses: Expense[]) {
   const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
   return [
     ['Date', 'Name', 'Category', 'Currency', 'Amount', 'Home currency', 'Home amount', 'Rate', 'Rate date', 'Fee %', 'Actual charge', 'Note'],
-    ...expenses.filter(e => !e.deleted).map(e => [e.date, e.name, e.category, e.currency, major(e.amount, e.currency), trip.home,
-      e.homeAmount === null ? '' : major(e.homeAmount, trip.home), e.rate?.value ?? '', e.rate?.date ?? '', e.fee, String(e.actual), e.note]),
+    ...expenses.filter(e => !e.deleted).map(e => {
+      const home = e.rate?.home ?? ledger.home;
+      return [e.date, e.name, e.category, e.currency, major(e.amount, e.currency), home,
+        e.homeAmount === null ? '' : major(e.homeAmount, home), e.rate?.value ?? '', e.rate?.date ?? '', e.fee, String(e.actual), e.note];
+    }),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
-export function parseLink(url: string): { screen: 'convert' | 'trip'; trip: string | null; source: Currency | null } | null {
+export function parseLink(url: string): { screen: 'convert' | 'trip' | 'logged' | 'everyday'; trip: string | null; source: Currency | null; expense: string | null } | null {
   const parsed = new URL(url);
-  if (parsed.protocol !== 'pouchy:' || (parsed.hostname !== 'convert' && parsed.hostname !== 'trip')) return null;
+  if (parsed.protocol !== 'pouchy:' || !(['convert', 'trip', 'logged', 'everyday'] as const).includes(parsed.hostname as never)) return null;
   const trip = z.string().uuid().safeParse(parsed.searchParams.get('trip'));
   const source = currencySchema.safeParse(parsed.searchParams.get('source'));
-  return { screen: parsed.hostname, trip: trip.success ? trip.data : null, source: source.success ? source.data : null };
+  const expense = z.string().uuid().safeParse(parsed.searchParams.get('expense'));
+  return { screen: parsed.hostname as 'convert' | 'trip' | 'logged' | 'everyday', trip: trip.success ? trip.data : null, source: source.success ? source.data : null, expense: expense.success ? expense.data.toLowerCase() : null };
 }

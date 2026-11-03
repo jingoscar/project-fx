@@ -1,10 +1,10 @@
-import React, { useContext, useEffect, useId, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme,
   type ColorValue, type PressableProps, type StyleProp, type SwitchProps, type TextProps, type TextInputProps, type ViewProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SafeAreaView as ScreenSafeAreaView } from 'react-native-screens/experimental';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import Animated, { Easing, FadeIn, FadeInDown, FadeOut, FadeOutUp, FadeInUp, ReduceMotion, cubicBezier, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeInDown, ReduceMotion, cubicBezier, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
@@ -47,14 +47,12 @@ export function enter(reduced: boolean, delay = 0) {
   return (reduced ? FadeIn.duration(200) : FadeInDown.duration(320).easing(easeOut).withInitialValues({ transform: [{ translateY: 12 }] }))
     .delay(delay).reduceMotion(ReduceMotion.Never);
 }
-export function dropIn(reduced: boolean) {
-  return (reduced ? FadeIn.duration(200) : FadeInUp.duration(260).easing(easeOut).withInitialValues({ transform: [{ translateY: -16 }] })).reduceMotion(ReduceMotion.Never);
-}
-export function liftOut(reduced: boolean) {
-  return (reduced ? FadeOut.duration(150) : FadeOutUp.duration(180).easing(easeOut)).reduceMotion(ReduceMotion.Never);
-}
 export const categorySymbols: Record<Expense['category'], SFSymbol> = {
   Food: 'fork.knife', Transport: 'tram.fill', Stay: 'bed.double.fill', Experiences: 'sparkles', Shopping: 'bag.fill', Other: 'square.grid.2x2.fill',
+};
+// Apple system hues, spread around the wheel so neighbouring segments never read as one.
+export const categoryColors: Record<Expense['category'], string> = {
+  Food: '#FF9500', Transport: '#007AFF', Stay: '#5856D6', Experiences: '#FF2D55', Shopping: '#34C759', Other: '#8E8E93',
 };
 const liquid = isLiquidGlassAvailable();
 const webBlur = Platform.OS === 'web' ? { overflow: 'hidden', backdropFilter: 'blur(24px) saturate(180%)' } as ViewStyle : null;
@@ -190,18 +188,25 @@ export function ListRow({ icon, title, detail, onPress, destructive = false, tra
   </Pressable>;
 }
 export function Button({ title, onPress, secondary = false, destructive = false, disabled = false, loading = false, icon, testID, tint }: {
-  title: string; onPress: () => void; secondary?: boolean; destructive?: boolean; disabled?: boolean; loading?: boolean; icon?: SFSymbol; testID?: string;
+  /** Return a promise to show a spinner on this button until it settles. */
+  title: string; onPress: () => void | Promise<unknown>; secondary?: boolean; destructive?: boolean; disabled?: boolean; loading?: boolean; icon?: SFSymbol; testID?: string;
   /** Colour the primary button; default is solid ink (black in light, white in dark). */
   tint?: string;
 }) {
   const { c, s } = useTheme();
+  const [pending, setPending] = useState(false);
+  loading ||= pending;
   const off = disabled || loading;
   const fill = destructive ? c.danger : tint ?? c.ink;
   const fg = secondary ? destructive ? c.danger : c.ink : tint || destructive ? '#fff' : c.inverse;
   const content = loading ? <ActivityIndicator color={fg} />
     : <>{icon && <Icon name={icon} size={17} color={fg} />}<T style={[s.buttonText, { color: fg }]}>{title}</T></>;
   return <Press accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: off, busy: loading }} testID={testID}
-    disabled={off} onPress={() => { haptic(secondary ? 'select' : 'tap'); onPress(); }}>
+    disabled={off} onPress={() => {
+      haptic(secondary ? 'select' : 'tap');
+      const result = onPress();
+      if (result) { setPending(true); void result.finally(() => setPending(false)); }
+    }}>
     {secondary ? <Glass interactive style={s.button}>{content}</Glass>
       : <View style={[s.button, s.clip, { backgroundColor: fill }]}>{tint && <Sheen strength={0.22} />}{content}</View>}
   </Press>;
@@ -243,38 +248,47 @@ export function ProTag({ light = false }: { light?: boolean }) {
     <T style={[s.proTagText, { color: light ? '#fff' : c.accent }]}>PRO</T>
   </View>;
 }
+// Sheets paint one continuous gradient themselves; pages inside them stay transparent so no seams show.
+const InSheet = createContext(false);
 export function Page({ children, compact = false, scrollEnabled = true, tint, fixed = false }: {
   children: React.ReactNode; compact?: boolean; scrollEnabled?: boolean; tint?: string;
   /** Fills the screen without scrolling, laid out between the header and the tab bar. */
   fixed?: boolean;
 }) {
   const { c, s, dark } = useTheme();
-  const underHeader = useContext(HeaderShownContext) && Platform.OS === 'ios';
+  const inSheet = useContext(InSheet);
+  // Modals inherit the screen's header context, so ignore it inside a sheet.
+  const underHeader = useContext(HeaderShownContext) && Platform.OS === 'ios' && !inSheet;
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
   // iOS walks each first child to find the ScrollView that collapses large titles and drives the frosted scroll edge,
   // so on native the ScrollView must be the page's only child: the grey gradient is the root view's own background.
   // (Fabric mounts children in zIndex order, so a sibling backdrop would be found first and break the header.)
   const native = Platform.OS !== 'web';
   const stops = tint ? [`${alpha(tint, dark ? 0.3 : 0.14)} 0%`, `${c.backdrop[0]} 36%`, `${c.backdrop[1]} 70%`, `${c.backdrop[2]} 100%`] : c.backdrop;
-  return <View style={{ flex: 1, backgroundColor: c.bg, experimental_backgroundImage: native ? `linear-gradient(to bottom, ${stops.join(', ')})` : undefined }}>
-    {!native && <Backdrop />}
+  return <View style={inSheet ? { flex: 1 } : { flex: 1, backgroundColor: c.bg, experimental_backgroundImage: native ? `linear-gradient(to bottom, ${stops.join(', ')})` : undefined }}>
+    {!native && !inSheet && <Backdrop />}
     {/* Insets come from the screen itself, so they include the native tab bar, not just the home indicator. */}
     {fixed ? <ScreenSafeAreaView edges={{ bottom: true }} style={[s.page, compact && s.compact, { flex: 1 }, underHeader && { paddingTop: headerHeight + 6 }]}>{children}</ScreenSafeAreaView>
       : <ScrollView style={{ flex: 1 }} scrollEnabled={scrollEnabled} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[s.page, compact && s.compact, underHeader && { paddingTop: 6 }]}>{children}</ScrollView>}
+        contentContainerStyle={[s.page, compact && s.compact, underHeader && { paddingTop: 6 }, inSheet && { paddingTop: 0 }]}>{children}</ScrollView>}
   </View>;
 }
 export function Sheet({ visible, onClose, onDismiss, children }: { visible: boolean; onClose: () => void; onDismiss?: () => void; children: React.ReactNode }) {
   const { c, s } = useTheme();
+  const native = Platform.OS !== 'web';
+  // iOS: no bottom edge, so content scrolls under the home indicator instead of stopping at a hard line.
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} onDismiss={onDismiss}>
-    <SafeAreaView edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']} style={{ flex: 1, backgroundColor: c.bg }}>
+    <SafeAreaView edges={native ? [] : ['top', 'bottom']}
+      style={{ flex: 1, backgroundColor: c.bg, experimental_backgroundImage: native ? `linear-gradient(to bottom, ${c.backdrop.join(', ')})` : undefined }}>
+      {!native && <Backdrop />}
       <View style={s.grabber} />
-      <View style={s.sheetHeader}>
+      {/* Native sheets dismiss by swipe; web has no swipe, so it keeps an explicit close. */}
+      {Platform.OS === 'web' && <View style={s.sheetHeader}>
         <Pressable accessibilityRole="button" accessibilityLabel="Done" hitSlop={8} onPress={() => { haptic('select'); onClose(); }}>
           <Glass interactive style={s.pill}><T style={[s.chipText, { color: c.accent }]}>Done</T></Glass>
         </Pressable>
-      </View>
-      {children}
+      </View>}
+      <InSheet.Provider value>{children}</InSheet.Provider>
     </SafeAreaView>
   </Modal>;
 }
@@ -369,7 +383,7 @@ function makeStyles(c: Palette) {
     badge: { width: 30, height: 30, borderRadius: 8, borderCurve: 'continuous', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
     proTag: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, height: 22, borderRadius: 11, alignSelf: 'flex-start' },
     proTagText: { fontFamily: fonts.semibold, fontSize: 10, lineHeight: 14, letterSpacing: 0.8 },
-    grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.line, marginTop: 8 },
+    grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.line, marginTop: 8, marginBottom: 12 },
     sheetHeader: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 4 },
   });
 }

@@ -1,22 +1,38 @@
 import React, { useState } from 'react';
-import { Linking, View } from 'react-native';
+import { Linking, Platform, View } from 'react-native';
 import { formatDay, money, type Expense } from '../domain';
 import { useModelContext } from '../model';
 import { travelNative } from '../../modules/travel-native';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { Badge, Button, Card, Hero, Icon, Label, Page, T, Toggle, useTheme } from '../ui';
+import { AutoLogFlow, stepDiagrams } from '../components/AutoLogDiagrams';
+import { Badge, Button, Card, Hero, Icon, Label, Page, Segmented, T, Toggle, useTheme } from '../ui';
 
-const steps = [
-  'In Shortcuts, open Automation and tap +.',
-  'Choose Wallet, pick your cards, select Run Immediately, then tap Next.',
-  'Tap New Blank Automation, then add Pouchy\u2019s Log Expense action.',
-  'Tap Amount and choose Shortcut Input, then Amount. Do the same for Merchant.',
-];
+const guides = {
+  ios26: [
+    'Open Shortcuts and tap Automation at the bottom. Tap New Automation, or + at the top right if you already have one.',
+    'Scroll down and tap Wallet, \u201CWhen I tap a Wallet Card or Pass\u201D. On iOS 17 it\u2019s called Transaction.',
+    'Under When I tap, choose the cards you pay with. Pick Run Immediately so it never asks, then tap Next.',
+    'Tap New Blank Automation. Search for Log Expense and tap the one from Pouchy.',
+    'Tap Amount, choose Shortcut Input above the keyboard, tap that token and pick Amount. Do the same for Merchant, picking Merchant. Tap Done.',
+  ],
+  ios27: [
+    'Open Shortcuts and tap + at the bottom of your shortcuts.',
+    'A new shortcut asks what you want it to do. Tap Edit to build it yourself.',
+    'Add the trigger: tap Automation and choose Wallet (search for it if needed). Under When I tap, choose the Apple Pay cards to log.',
+    'In the search field at the bottom, search for Log Expense and pick the one from Pouchy.',
+    'The action reads \u201CLog Amount at Merchant in Pouchy\u201D. Tap Amount, choose Shortcut Input above the keyboard, tap that token and pick Amount. Do the same for Merchant, picking Merchant.',
+    'Tap the info button in the bottom panel. Tap Privacy and turn on Allow Running When Locked, so it runs without asking.',
+  ],
+};
+const versions = [{ value: 'ios26', title: 'iOS 17 to 26' }, { value: 'ios27', title: 'iOS 27' }] as const;
 
 export function AutoLogScreen() {
   const model = useModelContext();
   const { c, s } = useTheme();
   const [notify, setNotify] = useState<boolean | null>(null);
+  const [version, setVersion] = useState<keyof typeof guides>(Platform.OS === 'ios' && parseInt(String(Platform.Version), 10) >= 27 ? 'ios27' : 'ios26');
+  const steps = guides[version];
+  const diagrams = stepDiagrams[version];
   const on = model.preferences.autoLog;
   const latest = model.records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.source === 'wallet')
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))[0];
@@ -24,8 +40,8 @@ export function AutoLogScreen() {
   return <Page><ScreenHeader title="Auto-log." />
     <Hero style={{ gap: 10 }}>
       <Icon name="wave.3.right.circle.fill" size={40} color="#fff" />
-      <T style={[s.title, s.white]}>Tap to pay.{'\n'}It's logged.</T>
-      <T style={[s.small, { color: 'rgba(255,255,255,0.85)' }]}>Each Apple Pay purchase goes into the trip you're on, or into Everyday. Pouchy never connects to your bank.</T>
+      <T style={[s.title, s.white]}>Tap to pay.{'\n'}Pouchy notes it.</T>
+      <T style={[s.small, { color: 'rgba(255,255,255,0.85)' }]}>Each Apple Pay purchase is saved to the open trip that covers today, or to Everyday, the next time you open Pouchy. Pouchy never connects to your bank.</T>
     </Hero>
     <Card style={{ gap: 12 }}>
       <View style={s.row}><Badge icon="bolt.fill" /><T style={{ flex: 1, fontWeight: '600' }}>Auto-log Apple Pay</T>
@@ -40,16 +56,26 @@ export function AutoLogScreen() {
       {notify === false && <T style={[s.muted, { color: c.warning }]}>Notifications are off. Purchases still log; turn them on in Settings to hear about each one.</T>}
       {!!toCheck && <T style={s.muted}>{toCheck === 1 ? '1 purchase is' : `${toCheck} purchases are`} waiting for a quick check. Look for the Auto tag.</T>}
     </Card>
+    <Label>How it works</Label>
+    <Card><AutoLogFlow /></Card>
     <Label>Set up once in Shortcuts</Label>
-    <Card style={{ gap: 14 }}>
-      {steps.map((step, i) => <View key={step} style={[s.row, { alignItems: 'flex-start', justifyContent: 'flex-start' }]}>
-        <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: c.ink }}>
-          <T style={[s.small, { color: c.inverse, fontWeight: '700' }]}>{i + 1}</T>
-        </View>
-        <T style={{ flex: 1, paddingTop: 2 }}>{step}</T>
-      </View>)}
+    <Segmented options={[...versions]} value={version} onChange={setVersion} />
+    <Card style={{ gap: 18 }}>
+      {steps.map((step, i) => {
+        const Diagram = diagrams[i];
+        return <View key={`${version}${i}`} style={{ gap: 10 }}>
+          <View style={[s.row, { alignItems: 'flex-start', justifyContent: 'flex-start' }]}>
+            <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: c.ink }}>
+              <T style={[s.small, { color: c.inverse, fontWeight: '700' }]}>{i + 1}</T>
+            </View>
+            <T style={{ flex: 1, paddingTop: 2 }}>{step}</T>
+          </View>
+          <Diagram />
+        </View>;
+      })}
     </Card>
+    <T style={s.muted}>{version === 'ios26' ? 'Screens from iOS 26. Your cards show under When I tap.' : 'iOS 27 screens are simplified.'} Whichever version you have, what matters is that the automation runs without asking.</T>
     <Button title="Open Shortcuts" icon="arrow.up.forward.app" onPress={() => void model.attempt(() => Linking.openURL('shortcuts://'))} />
-    <T style={s.muted}>New purchases get an Auto tag. Pouchy picks the category you last used for that merchant, and flags lookalikes as possible duplicates. Nothing is deleted for you.</T>
+    <T style={s.muted}>Only Apple Pay purchases on the cards you chose are caught. New purchases get an Auto tag. Pouchy uses the category you last picked for that merchant, or Other, and flags lookalikes as possible duplicates. Nothing is deleted for you.</T>
   </Page>;
 }

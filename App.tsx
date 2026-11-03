@@ -1,22 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useFonts } from 'expo-font';
-import Animated, { FadeOut, useReducedMotion } from 'react-native-reanimated';
-import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
+import Animated, { FadeIn, FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { DarkTheme, DefaultTheme, NavigationContainer, StackActions } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ModelProvider, useModelContext } from './src/model';
 import { parseLink } from './src/domain';
 import { navigation, type Routes } from './src/navigation';
+import { travelNative } from './modules/travel-native';
 import { MainTabs } from './src/tabs';
 import { TripEditScreen } from './src/screens/Trips';
 import { ExpenseScreen } from './src/screens/Expense';
 import { ProScreen, StoryScreen } from './src/screens/Premium';
 import { AutoLogScreen } from './src/screens/AutoLog';
 import { Intro } from './src/screens/Intro';
-import { Button, Glass, Icon, Page, T, dropIn, fontFiles, liftOut, useTheme } from './src/ui';
+import { Button, Glass, Icon, Page, T, fontFiles, useTheme } from './src/ui';
+import { alpha } from './src/tint';
 import { UserError, report, type IssueKind } from './src/errors';
 import { installGlobalErrorHandlers } from './src/globalErrors';
 import { translucentHeader } from './src/header';
@@ -32,21 +35,63 @@ const issueSymbol: Record<IssueKind, SFSymbol> = {
   offline: 'wifi.slash', timeout: 'clock.fill', service: 'icloud.slash', rates: 'arrow.left.arrow.right', storage: 'internaldrive',
   auth: 'person.crop.circle.badge.exclamationmark', sync: 'arrow.triangle.2.circlepath', purchase: 'creditcard.fill', input: 'info.circle.fill', unknown: 'exclamationmark.triangle.fill',
 };
-function Banner({ tone, kind, children }: { tone: 'error' | 'notice'; kind?: IssueKind; children: React.ReactNode }) {
-  const { c } = useTheme();
+const settle = { dampingRatio: 0.8, duration: 450 };
+const rise = () => {
+  'worklet';
+  return { initialValues: { opacity: 0, transform: [{ translateY: 40 }, { scale: 0.9 }] },
+    animations: { opacity: withTiming(1, { duration: 180 }), transform: [{ translateY: withSpring(0, settle) }, { scale: withSpring(1, settle) }] } };
+};
+const sink = () => {
+  'worklet';
+  return { initialValues: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] },
+    animations: { opacity: withTiming(0, { duration: 160 }), transform: [{ translateY: withTiming(24, { duration: 200 }) }, { scale: withTiming(0.94, { duration: 200 }) }] } };
+};
+// Apple's momentum projection (Designing Fluid Interfaces): where a flick would come to rest.
+const project = (velocity: number) => { 'worklet'; return (velocity / 1000) * 0.998 / (1 - 0.998); };
+const rubberband = (over: number) => { 'worklet'; return (over * 100 * 0.55) / (100 + 0.55 * over); };
+function Toast({ tone, kind, action, onDismiss, children }: {
+  tone: 'error' | 'notice'; kind?: IssueKind; action?: { title: string; onPress: () => void }; onDismiss: () => void; children: React.ReactNode;
+}) {
+  const { c, s } = useTheme();
   const calm = kind === 'offline' || kind === 'input' || kind === 'rates' || kind === 'sync' || kind === 'timeout';
   const color = tone === 'notice' ? c.success : calm ? c.accent : c.danger;
   const reduced = useReducedMotion();
-  return <Animated.View entering={dropIn(reduced)} exiting={liftOut(reduced)}><Glass style={{ marginHorizontal: 12, marginTop: 6, padding: 14, gap: 12, flexDirection: 'row', alignItems: 'flex-start' }}>
-    <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: c.fill }}>
-      <Icon name={tone === 'error' && kind ? issueSymbol[kind] : 'checkmark.circle.fill'} size={18} color={color} />
-    </View>
-    <View style={{ flex: 1, gap: 2 }}>{children}</View>
-  </Glass></Animated.View>;
-}
-function BannerAction({ title, onPress }: { title: string; onPress: () => void }) {
-  const { s } = useTheme();
-  return <Pressable accessibilityRole="button" hitSlop={8} onPress={onPress} style={{ minHeight: 32, justifyContent: 'center' }}><T style={s.link}>{title}</T></Pressable>;
+  const x = useSharedValue(0), y = useSharedValue(0), startX = useSharedValue(0), startY = useSharedValue(0);
+  const pan = Gesture.Pan().minDistance(8)
+    .onStart(() => { startX.value = x.value; startY.value = y.value; })
+    .onUpdate(e => {
+      x.value = startX.value + e.translationX;
+      const next = startY.value + e.translationY;
+      y.value = next < 0 ? -rubberband(-next) : next;
+    })
+    .onEnd(e => {
+      const toX = x.value + project(e.velocityX), toY = y.value + project(e.velocityY);
+      const gone = (finished?: boolean) => { 'worklet'; if (finished) scheduleOnRN(onDismiss); };
+      if (Math.abs(toX) > 140) x.value = withSpring(Math.sign(toX) * 500, { velocity: e.velocityX, dampingRatio: 1, duration: 300 }, gone);
+      else if (toY > 60) y.value = withSpring(320, { velocity: e.velocityY, dampingRatio: 1, duration: 300 }, gone);
+      else { x.value = withSpring(0, { ...settle, velocity: e.velocityX }); y.value = withSpring(0, { ...settle, velocity: e.velocityY }); }
+    });
+  const drag = useAnimatedStyle(() => ({
+    opacity: 1 - Math.min(1, Math.max(Math.abs(x.value) / 320, Math.max(y.value, 0) / 220)),
+    transform: [{ translateX: x.value }, { translateY: y.value }],
+  }));
+  return <Animated.View entering={reduced ? FadeIn.duration(200) : rise} exiting={reduced ? FadeOut.duration(150) : sink} style={{ marginHorizontal: 16 }}>
+    <GestureDetector gesture={pan}>
+      <Animated.View accessibilityActions={[{ name: 'escape', label: 'Dismiss' }]} onAccessibilityEscape={onDismiss} onAccessibilityAction={onDismiss}
+        style={[{ borderRadius: 30, borderCurve: 'continuous', boxShadow: '0 14px 36px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.08)' }, drag]}>
+        <Glass style={{ borderRadius: 30, paddingVertical: 12, paddingLeft: 12, paddingRight: action ? 10 : 18, gap: 12, flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: alpha(color, 0.16) }}>
+            <Icon name={tone === 'error' && kind ? issueSymbol[kind] : 'checkmark.circle.fill'} size={20} color={color} />
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>{children}</View>
+          {action && <Pressable accessibilityRole="button" hitSlop={8} onPress={action.onPress}
+            style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 16, borderRadius: 18, justifyContent: 'center', backgroundColor: c.fill, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
+            <T style={[s.chipText, { color: c.accent }]}>{action.title}</T>
+          </Pressable>}
+        </Glass>
+      </Animated.View>
+    </GestureDetector>
+  </Animated.View>;
 }
 function AppContent() {
   const model = useModelContext();
@@ -55,10 +100,16 @@ function AppContent() {
   const base = dark ? DarkTheme : DefaultTheme;
   const navTheme = { ...base, colors: { ...base.colors, primary: c.accent, background: c.bg, card: c.solid, text: c.ink, border: c.line } };
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const launched = useRef(false);
+  if (model.ready) launched.current = true;
   useEffect(() => {
     Linking.getInitialURL().then(setPendingUrl).catch(e => model.setError(e));
     const listener = Linking.addEventListener('url', event => setPendingUrl(event.url));
-    return () => listener.remove();
+    // A tap can land before JS loads (cold launch), so native holds it until taken.
+    const takeTap = () => { const url = travelNative?.takeNotificationLink(); if (url) setPendingUrl(url); };
+    takeTap();
+    const tapped = travelNative?.addListener('notificationOpened', takeTap);
+    return () => { listener.remove(); tapped?.remove(); };
   }, []);
   async function handleLink() {
     if (!pendingUrl || !navigation.isReady() || !model.ready || !model.preferences.onboarded) return;
@@ -66,8 +117,20 @@ function AppContent() {
     await model.attempt(async () => {
       const link = parseLink(url);
       if (!link) return;
+      if (link.screen === 'logged') {
+        await model.showLogged(link.expense);
+        // Start clean: drop every pushed or presented screen so the ledger is the only thing on the stack.
+        if ((navigation.getRootState()?.index ?? 0) > 0) navigation.dispatch(StackActions.popToTop());
+        navigation.navigate('Main', { screen: 'Trip' });
+        return;
+      }
       // Never let an incoming widget link discard an open expense form.
       if (navigation.getCurrentRoute()?.name === 'ExpenseEdit') throw new UserError('Finish or cancel the expense draft, then tap the widget again.');
+      if (link.screen === 'everyday') {
+        await model.updatePreferences({ ledger: 'everyday' });
+        navigation.navigate('Main', { screen: 'Trip' });
+        return;
+      }
       const trip = model.records.find(r => r.kind === 'trip' && r.id === link.trip && !r.deleted);
       if (trip) await model.updatePreferences({ activeTrip: trip.id });
       if (link.screen === 'trip' && trip) navigation.navigate('Main', { screen: 'Trip' });
@@ -81,8 +144,13 @@ function AppContent() {
     const timer = setTimeout(model.clearError, 12000);
     return () => clearTimeout(timer);
   }, [model.error]);
+  useEffect(() => {
+    if (!model.notice) return;
+    const timer = setTimeout(() => model.setNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [model.notice]);
   return <View style={{ flex: 1, backgroundColor: c.bg }}>
-    {!model.ready ? <Page><ActivityIndicator color={c.accent} /><T style={{ textAlign: 'center' }}>Opening your records...</T>{model.error && <Button title="Retry" onPress={() => void model.attempt(async () => { await model.reload(); })} />}</Page>
+    {!model.ready && !launched.current ? <Page><ActivityIndicator color={c.accent} /><T style={{ textAlign: 'center' }}>Opening your records...</T>{model.error && <Button title="Retry" onPress={() => model.attempt(async () => { await model.reload(); })} />}</Page>
       : !model.preferences.onboarded ? <Animated.View key="welcome" exiting={FadeOut.duration(240)} style={{ flex: 1 }}><Intro /></Animated.View>
         : <NavigationContainer ref={navigation} theme={navTheme} onReady={() => void handleLink()}>
           <Stack.Navigator screenOptions={{ ...translucentHeader(c), headerBackButtonDisplayMode: 'minimal', contentStyle: { backgroundColor: c.bg } }}>
@@ -94,25 +162,20 @@ function AppContent() {
             <Stack.Screen name="AutoLog" component={AutoLogScreen} options={{ title: 'Auto-log' }} />
           </Stack.Navigator>
         </NavigationContainer>}
-    <View style={{ position: 'absolute', top: insets.top, left: 0, right: 0, pointerEvents: 'box-none' }}>
-      {!!model.error && <Banner tone="error" kind={model.error.kind}>
+    {/* Clears the floating tab bar and its rate accessory. */}
+    <View style={{ position: 'absolute', bottom: insets.bottom + 120, left: 0, right: 0, gap: 10, pointerEvents: 'box-none' }}>
+      {!!model.error && <Toast tone="error" kind={model.error.kind} onDismiss={model.clearError}
+        action={model.error.retry && { title: 'Try again', onPress: () => { const retry = model.error!.retry!; model.clearError(); retry(); } }}>
         <T accessibilityRole="alert" style={{ fontWeight: '700' }}>{model.error.title}</T>
         <T style={s.muted}>{model.error.message}</T>
         {model.error.kind !== 'input' && <T style={[s.muted, { fontSize: 11 }]}>Ref {model.error.code}</T>}
-        <View style={[s.row, { justifyContent: 'flex-start', gap: 18 }]}>
-          {model.error.retry && <BannerAction title="Try again" onPress={() => { const retry = model.error!.retry!; model.clearError(); retry(); }} />}
-          <BannerAction title="Dismiss" onPress={model.clearError} />
-        </View>
-      </Banner>}
-      {model.notice && <Banner tone="notice">
-        <T accessibilityLiveRegion="polite" style={[s.muted, { color: c.ink }]}>{model.notice.text}</T>
-        <View style={[s.row, { justifyContent: 'flex-start', gap: 18 }]}>
-          {model.notice.undo && <BannerAction title="Undo" onPress={() => void model.attempt(async () => {
-            await model.save(model.notice!.undo!); model.setNotice(null); await model.syncNow();
-          })} />}
-          <BannerAction title="Dismiss" onPress={() => model.setNotice(null)} />
-        </View>
-      </Banner>}
+      </Toast>}
+      {model.notice && <Toast tone="notice" onDismiss={() => model.setNotice(null)}
+        action={model.notice.undo ? { title: 'Undo', onPress: () => void model.attempt(async () => {
+          await model.save(model.notice!.undo!); model.setNotice(null); await model.syncNow();
+        }) } : undefined}>
+        <T accessibilityLiveRegion="polite" style={{ fontWeight: '600' }}>{model.notice.text}</T>
+      </Toast>}
     </View>
   </View>;
 }

@@ -7,7 +7,7 @@ import { useRate } from '../hooks';
 import { useModelContext } from '../model';
 import { inputMessage } from '../errors';
 import { navigation, openNewTrip, type Routes } from '../navigation';
-import { Button, Card, Chip, Field, Glass, Group, Hero, Icon, Label, Page, Press, Sheet, T, Title, Toggle, categorySymbols, haptic, useTheme } from '../ui';
+import { Button, Card, Chip, Field, Glass, Group, Hero, Icon, Label, Page, Press, Sheet, T, Title, Toggle, categoryColors, categorySymbols, haptic, useTheme } from '../ui';
 import { tripTint } from '../tint';
 import { possibleDuplicate, rememberMerchant } from '../autolog';
 import { CurrencyPicker } from '../components/CurrencyPicker';
@@ -90,7 +90,7 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     {original?.review && <Card style={{ gap: 10 }}>
       <View style={[s.row, { justifyContent: 'flex-start' }]}><Icon name="wave.3.right" size={15} color={c.accent} /><T style={{ flex: 1, fontWeight: '600' }}>Logged from Apple Pay</T></View>
       <T style={[s.muted, duplicate && { color: c.warning }]}>{duplicate ? 'Another expense on this day has the same amount. If it\u2019s a repeat, delete one.' : 'Check the amount, category and ledger.'}</T>
-      <Button secondary title="Looks right" icon="checkmark" loading={model.busy} onPress={() => void model.attempt(async () => {
+      <Button secondary title="Looks right" icon="checkmark" onPress={() => model.attempt(async () => {
         await model.save({ ...original, review: false });
         await model.updatePreferences({ merchantCategories: rememberMerchant(model.preferences.merchantCategories, original.name, original.category) });
         nav.goBack(); await model.syncNow();
@@ -133,7 +133,7 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     <Hero tint={tint} style={{ gap: 4 }}><T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, s.white]}>{savedHome === null ? 'Unconverted' : money(savedHome, home)}</T>
       <T style={[s.small, s.white]}>{actual ? 'Known actual home charge' : `Saved estimate / ${fee}% fee`}</T>
       <T style={[s.small, { color: 'rgba(255,255,255,0.8)' }]}>{rate ? `${rate.provider}: ${rate.date} / ${rate.value}` : message}</T></Hero>
-    <View style={s.wrap}>{categories.map(cat => <Chip key={cat} title={cat} icon={categorySymbols[cat]} selected={cat === category} tint={tint} onPress={() => setCategory(cat)} />)}</View>
+    <View style={s.wrap}>{categories.map(cat => <Chip key={cat} title={cat} icon={categorySymbols[cat]} selected={cat === category} tint={categoryColors[cat]} onPress={() => setCategory(cat)} />)}</View>
     <Card>
       <Field label="Name or merchant (optional)" value={name} onChangeText={setName} maxLength={80} />
       <Field label="Note (optional)" value={note} onChangeText={setNote} maxLength={500} multiline />
@@ -147,12 +147,12 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     {savedHome === null && <Card style={s.row}><T style={{ flex: 1 }}>Save without conversion. Exclude from home total until a rate is added.</T><Toggle accessibilityLabel="Save unconverted" value={allowUnconverted} onValueChange={setAllowUnconverted} /></Card>}
     {stale && <Card style={s.row}><T style={{ flex: 1 }}>This rate is over 7 days old. Use it for this expense?</T><Toggle accessibilityLabel="Acknowledge old rate" value={ackOld} onValueChange={setAckOld} /></Card>}
     {error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{error}</T> : null}
-    <Button title={original ? 'Save changes' : 'Confirm expense'} icon="checkmark" tint={tint} loading={model.busy}
+    <Button title={original ? 'Save changes' : 'Confirm expense'} icon="checkmark" tint={tint}
       disabled={!!error || savedHome === null && !allowUnconverted || stale && !ackOld}
       onPress={() => {
         if (saving.current) return;
         saving.current = true;
-        void model.attempt(async () => {
+        return model.attempt(async () => {
           try {
             const expense = expenseSchema.parse({ kind: 'expense', id, revision: original?.revision ?? 0, deleted: false,
               tripId: trip?.id ?? null, amount: minor, currency, homeAmount: savedHome, rate, fee, actual: !!actual, category, name: name.trim(), note, date,
@@ -167,7 +167,7 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
         });
       }} />
     {original && <Button secondary destructive icon="trash" title="Delete expense" onPress={() => setDeleting(true)} />}
-    {deleting && original && <Card><T>Delete this recorded expense? Totals will update.</T><Button destructive title="Confirm deletion" loading={model.busy} onPress={() => void model.attempt(async () => {
+    {deleting && original && <Card><T>Delete this recorded expense? Totals will update.</T><Button destructive title="Confirm deletion" onPress={() => model.attempt(async () => {
       await model.save({ ...original, deleted: true }); nav.goBack(); await model.syncNow();
     })} /><Button secondary title="Keep expense" onPress={() => setDeleting(false)} /></Card>}
     {model.error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{model.error.message}</T> : null}

@@ -1,4 +1,4 @@
-import { categoryTotals, currencyCountry, currencyFlags, formatDay, localDate, money, pace, total, tripCountries, tripCurrencies, tripDays, tripStage,
+import { categoryTotals, currencyCountry, currencyFlags, dateFromISO, formatDay, localDate, major, money, pace, total, tripCountries, tripCurrencies, tripDays, tripStage,
   type Currency, type Expense, type Preferences, type Rate, type RecordData, type Trip } from './domain';
 import { countryTint, tripTint } from './tint';
 import Decimal from 'decimal.js';
@@ -29,8 +29,18 @@ export function widgetSnapshot({ records, preferences, pro, source, home, rates,
     return trip ? tripTint(trip) : country ? countryTint(country) : null;
   };
   const hidden = preferences.hideSpend;
+  // Everyday totals use the same rule as the ledger: only expenses valued in the preferred home currency count.
+  const everyday = records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === null && (r.rate?.home ?? home) === home);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const day = dateFromISO(today);
+    day.setDate(day.getDate() - 6 + i);
+    const date = localDate(day);
+    const spent = everyday.filter(e => e.date === date);
+    return { date, value: Number(major(total(spent), home)), count: spent.length };
+  });
   return {
     version: 2, source, home, tripId: preferences.activeTrip ?? '', pro, updatedAt: now.toISOString(), flags: currencyFlags,
+    everyday: { home, days },
     pairs: widgetSources(source, home, preferences.favorites).map(code => {
       const rate = rates.find(r => r?.source === code && r.home === home);
       return { source: code, home, value: rate?.value ?? null, date: rate?.date ?? null, tint: tintFor(code) };

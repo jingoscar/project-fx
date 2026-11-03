@@ -28,6 +28,18 @@ describe('widget snapshot', () => {
     expect(build(false).flags.EUR).toBe('eu');
     expect(second).toMatchObject({ id: later.id, status: 'Starts in 55 days', stage: 'planned' });
   });
+  it('totals the last seven days of everyday spending in the home currency', () => {
+    const day = (id: string, date: string, homeAmount: string, home: 'SGD' | 'USD' = 'SGD') => ({ ...expense, id, tripId: null, date, homeAmount, rate: { ...rate, home } });
+    const snapshot = widgetSnapshot({
+      records: [expense, day('44444444-4444-4444-8444-444444444444', '2026-10-07', '1250'), day('55555555-5555-4555-8555-555555555555', '2026-10-07', '250'),
+        day('66666666-6666-4666-8666-666666666666', '2026-10-01', '999'), day('77777777-7777-4777-8777-777777777777', '2026-10-07', '500', 'USD'),
+        day('88888888-8888-4888-8888-888888888888', '2026-09-30', '700')],
+      preferences: prefsSchema.parse({}), pro: false, source: 'JPY', home: 'SGD', rates: [], today: '2026-10-07',
+    });
+    expect(snapshot.everyday.days.map(d => d.date)).toEqual(['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04', '2026-10-05', '2026-10-06', '2026-10-07']);
+    expect(snapshot.everyday.days[6]).toEqual({ date: '2026-10-07', value: 15, count: 2 });
+    expect(snapshot.everyday.days[0]).toMatchObject({ value: 9.99, count: 1 });
+  });
   it('drops every amount when trip spend is hidden, and Pro detail without Pro', () => {
     expect(build(true).trips[0]).toMatchObject({ name: 'Japan', spend: null, daily: null, categories: [] });
     expect(build(false, false).trips[0]).toMatchObject({ spend: 'SGD 9.00', daily: null, categories: [] });

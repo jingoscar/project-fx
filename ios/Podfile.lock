@@ -234,6 +234,8 @@ PODS:
   - ExpoModulesWorklets (57.0.21):
     - ExpoModulesCore
     - ExpoModulesJSI
+  - ExpoPrint (57.0.2):
+    - ExpoModulesCore
   - ExpoSecureStore (57.0.4):
     - ExpoModulesCore
   - ExpoSharing (57.0.22):
@@ -2518,6 +2520,7 @@ DEPENDENCIES:
   - ExpoModulesCore (from `../node_modules/expo-modules-core`)
   - ExpoModulesJSI (from `../node_modules/expo-modules-jsi/apple`)
   - ExpoModulesWorklets (from `../node_modules/expo-modules-core`)
+  - ExpoPrint (from `../node_modules/expo-print/ios`)
   - ExpoSecureStore (from `../node_modules/expo-secure-store/ios`)
   - ExpoSharing (from `../node_modules/expo-sharing/ios`)
   - ExpoSQLite (from `../node_modules/expo-sqlite/ios`)
@@ -2659,6 +2662,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/expo-modules-jsi/apple"
   ExpoModulesWorklets:
     :path: "../node_modules/expo-modules-core"
+  ExpoPrint:
+    :path: "../node_modules/expo-print/ios"
   ExpoSecureStore:
     :path: "../node_modules/expo-secure-store/ios"
   ExpoSharing:
@@ -2866,6 +2871,7 @@ SPEC CHECKSUMS:
   ExpoModulesCore: 534896362df764ebb7216936324206b9bda68c77
   ExpoModulesJSI: 143a07881a80bebb3578ca0797e5872802aa6487
   ExpoModulesWorklets: e2164ac09469aaf3d44dd3927649acc833ac7349
+  ExpoPrint: c8de6790dbd29a976386b90ff1c7a5620998593f
   ExpoSecureStore: c704911d323d1d62ecf6b81bf3afa58eecedd80c
   ExpoSharing: 9d7fb4908da740dc65cc1838162fbc799f62d572
   ExpoSQLite: 9bdbcf58d41cfeb9970c98c712b5dcf7cd7052a5
