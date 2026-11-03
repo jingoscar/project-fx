@@ -40,7 +40,8 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     if (trip && !tripCurrencies(trip).includes(currency)) setCurrency(trip.source);
     if (!trip && !route.params.currency) setCurrency(model.preferences.home);
   }, [trip?.id]);
-  const [amount, setAmount] = useState(major(original?.amount ?? route.params.amount ?? '0', currency).replace('.', separator()));
+  const seeded = original?.amount ?? route.params.amount;
+  const [amount, setAmount] = useState(seeded ? major(seeded, currency).replace('.', separator()) : '');
   const [name, setName] = useState(original?.name ?? '');
   const [note, setNote] = useState(original?.note ?? '');
   const [date, setDate] = useState(original?.date ?? localDate());
@@ -60,14 +61,15 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
   let savedHome: string | null = null;
   let fee = original?.fee ?? model.preferences.fee;
   try {
-    minor = parseAmount(amount, currency);
+    minor = amount ? parseAmount(amount, currency) : '0';
     const unchanged = original && original.amount === minor && original.currency === currency && !manual && original.homeAmount !== null && originalHome === home;
     rate = unchanged ? original.rate : !original && date === localDate() && route.params.rate?.source === currency && route.params.rate.home === home ? route.params.rate : fetched;
     if (manual) rate = rateSchema.parse({ source: currency, home, value: manual.replace(separator(), '.'), provider: 'Manual', date, fetchedAt: new Date().toISOString() });
     if (currency === home) fee = '0';
     savedHome = unchanged && !(original.actual && !actual) ? original.homeAmount : rate || currency === home ? convert(minor, currency, home, rate, fee) : null;
     if (actual) savedHome = parseAmount(actual, home);
-    if (minor === '0') error = 'Enter an amount greater than zero.';
+    // An untouched empty field just keeps Confirm disabled; no error before the user has typed.
+    if (minor === '0' && amount) error = 'Enter an amount greater than zero.';
     if (!validDate.success || date > localDate()) error = 'Use a valid expense date, no later than today.';
   } catch (e) { error = inputMessage(e, 'Check the amount, rate and date, then try again.'); }
   if (original?.tripId && !originalTrip) return <Page><ScreenHeader title="Trip removed." /><T style={s.muted}>This expense belongs to a trip that no longer exists.</T></Page>;
@@ -129,7 +131,7 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
       </ScrollView>
     </Sheet>
     <CurrencyPicker label="Purchase currency" value={currency} onChange={code => { setCurrencyPicked(true); setCurrency(code); }} />
-    <Field label="Original amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+    <Field label="Original amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder={major('0', currency).replace('.', separator())} />
     <Hero tint={tint} style={{ gap: 4 }}><T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, s.white]}>{savedHome === null ? 'Unconverted' : money(savedHome, home)}</T>
       <T style={[s.small, s.white]}>{actual ? 'Known actual home charge' : `Saved estimate / ${fee}% fee`}</T>
       <T style={[s.small, { color: 'rgba(255,255,255,0.8)' }]}>{rate ? `${rate.provider}: ${rate.date} / ${rate.value}` : message}</T></Hero>
@@ -148,7 +150,7 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     {stale && <Card style={s.row}><T style={{ flex: 1 }}>This rate is over 7 days old. Use it for this expense?</T><Toggle accessibilityLabel="Acknowledge old rate" value={ackOld} onValueChange={setAckOld} /></Card>}
     {error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{error}</T> : null}
     <Button title={original ? 'Save changes' : 'Confirm expense'} icon="checkmark" tint={tint}
-      disabled={!!error || savedHome === null && !allowUnconverted || stale && !ackOld}
+      disabled={!!error || !amount || savedHome === null && !allowUnconverted || stale && !ackOld}
       onPress={() => {
         if (saving.current) return;
         saving.current = true;

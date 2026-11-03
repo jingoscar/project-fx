@@ -45,6 +45,10 @@ export async function deleteAccount() {
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status;
     if (status === 503) throw new UserError('Account deletion isn\u2019t switched on yet. Nothing was deleted. Contact support to remove your data.');
+    if (status === 403) throw new UserError('Use the same Apple ID you signed in to Pouchy with. Nothing was deleted.');
+    // The function's own messages are written for people ("Apple could not revoke access. Retry deletion."); anything else stays generic.
+    const body = await (error as { context?: Response }).context?.json?.().catch(() => null);
+    if (typeof body?.error === 'string' && /^(Apple|Account deletion)/.test(body.error)) throw new UserError(`${body.error} Nothing was deleted.`);
     throw error;
   }
   await supabase().auth.signOut({ scope: 'local' });

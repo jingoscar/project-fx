@@ -364,7 +364,7 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
   const [start, setStart] = useState(existing?.start ?? localDate());
   const [end, setEnd] = useState(existing?.end ?? localDate());
   const [home, setHome] = useState(existing?.home ?? model.preferences.home);
-  const [source, setSource] = useState(existing?.source ?? model.preferences.source);
+  const [source, setSource] = useState(existing?.source ?? model.preferences.source ?? model.preferences.home);
   const [places, setPlaces] = useState<CountryCode[]>(existing?.countries ?? route.params.countries ?? []);
   const [budget, setBudget] = useState(existing?.budget ? minorText(existing.budget, existing.home) : '');
   const [budgets, setBudgets] = useState<Partial<Record<Expense['category'], string>>>(() =>

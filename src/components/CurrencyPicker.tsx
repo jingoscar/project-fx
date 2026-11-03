@@ -1,14 +1,19 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
+import Animated, { Easing, FadeIn, FadeInDown, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import { currencyCodes, currencyNames, type Currency } from '../domain';
 import { useModelContext } from '../model';
 import { Field, Glass, Group, Icon, Press, Sheet, T, Title, haptic, useTheme } from '../ui';
 import { Flag } from './Flag';
 
-export function CurrencyPicker({ value, onChange, label, compact = false, inline = false }: {
+export function CurrencyPicker({ value, onChange, label, compact = false, inline = false, placeholder = false, hint }: {
   value: Currency; onChange: (code: Currency) => void; label: string; compact?: boolean;
   /** Bare flag, code and chevron for use inside another surface. */
   inline?: boolean;
+  /** Inline only: nothing chosen yet, so show "Choose" instead of `value`. */
+  placeholder?: boolean;
+  /** Inline only: a first-run bubble under the trigger; tapping it opens the list. */
+  hint?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -18,13 +23,18 @@ export function CurrencyPicker({ value, onChange, label, compact = false, inline
   const visible = [...currencyCodes].sort((a, b) => Number(favorite(b)) - Number(favorite(a)))
     .filter(code => `${code} ${currencyNames[code]}`.toLowerCase().includes(search.toLowerCase()));
   return <>
-    {inline ? <Press accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} scale={0.95} hitSlop={8} onPress={() => { haptic('select'); setOpen(true); }}>
-      <View style={[s.row, { justifyContent: 'flex-start', gap: 8, minHeight: 44 }]}>
-        <Flag code={value} size={28} />
-        <T style={{ fontSize: 18, lineHeight: 22, fontWeight: '700' }}>{value}</T>
-        <Icon name="chevron.down" size={11} color={c.muted} fallback={'\u25be'} />
-      </View>
-    </Press> : <Press accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} onPress={() => { haptic('select'); setOpen(true); }} style={{ flex: 1 }}>
+    {inline ? <View>
+      <Press accessibilityRole="button" accessibilityLabel={placeholder ? `${label}: choose a currency` : `${label}: ${value}`} scale={0.95} hitSlop={8} onPress={() => { haptic('select'); setOpen(true); }}>
+        <View style={[s.row, { justifyContent: 'flex-start', gap: 8, minHeight: 44 }]}>
+          {placeholder ? <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.muted, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="globe" size={14} color={c.muted} fallback="?" />
+          </View> : <Flag code={value} size={28} />}
+          <T style={{ fontSize: 18, lineHeight: 22, fontWeight: '700', color: placeholder ? c.muted : c.ink }}>{placeholder ? 'Choose' : value}</T>
+          <Icon name="chevron.down" size={11} color={c.muted} fallback={'\u25be'} />
+        </View>
+      </Press>
+      {hint && <Hint text={hint} onPress={() => { haptic('select'); setOpen(true); }} />}
+    </View> : <Press accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} onPress={() => { haptic('select'); setOpen(true); }} style={{ flex: 1 }}>
       <Glass interactive style={[s.row, { minHeight: 60, paddingHorizontal: 14, paddingVertical: 10 }]}>
         <Flag code={value} />
         <View style={{ flex: 1 }}>
@@ -57,4 +67,20 @@ export function CurrencyPicker({ value, onChange, label, compact = false, inline
       </ScrollView>
     </Sheet>
   </>;
+}
+
+// First-run coach mark: drops out of the trigger it points at, once. Rare, so it can take a short entrance.
+function Hint({ text, onPress }: { text: string; onPress: () => void }) {
+  const { c } = useTheme();
+  const reduced = useReducedMotion();
+  return <Animated.View style={{ position: 'absolute', top: '100%', left: -2, marginTop: 4, width: 230, zIndex: 10 }}
+    entering={(reduced ? FadeIn.duration(200) : FadeInDown.duration(260).easing(Easing.bezier(0.23, 1, 0.32, 1)).withInitialValues({ opacity: 0, transform: [{ translateY: -6 }] })).delay(450)}
+    exiting={FadeOut.duration(140)}>
+    <Press scale={0.97} accessibilityRole="button" accessibilityLabel={text} onPress={onPress}>
+      <View style={{ width: 12, height: 12, borderRadius: 2, backgroundColor: c.ink, transform: [{ rotate: '45deg' }], marginLeft: 10, marginBottom: -6 }} />
+      <View style={{ alignSelf: 'flex-start', backgroundColor: c.ink, borderRadius: 14, borderCurve: 'continuous', paddingHorizontal: 12, paddingVertical: 9, boxShadow: '0 8px 24px rgba(0,0,0,0.18)' }}>
+        <T style={{ color: c.inverse, fontSize: 13, lineHeight: 18, fontWeight: '600' }}>{text}</T>
+      </View>
+    </Press>
+  </Animated.View>;
 }

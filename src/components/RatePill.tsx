@@ -11,7 +11,7 @@ export function useActivePair() {
   const model = useModelContext();
   const trip = model.records.find(r => r.kind === 'trip' && r.id === model.preferences.activeTrip && !r.deleted);
   const home = trip?.kind === 'trip' ? trip.home : model.preferences.home;
-  const source = model.preferences.source;
+  const source = model.preferences.source ?? home;
   return { source, home, ...useRate(source, home) };
 }
 export function RatePill({ source, home, rate, message, compact = false }: { source: Currency; home: Currency; rate: Rate | null; message: string; compact?: boolean }) {

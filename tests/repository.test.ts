@@ -8,7 +8,7 @@ vi.mock('../src/data/storage', () => ({
   readPrefix: async (prefix: string) => [...memory.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => ({ key, value })),
   writeAtomic: async (writes: { key: string; value: string | null }[]) => writes.forEach(({ key, value }) => value === null ? memory.delete(key) : memory.set(key, value)),
 }));
-import { eraseNamespace, importGuest, loadRecords, patchPreferences, saveRecord } from '../src/data/repository';
+import { eraseNamespace, importGuest, loadPreferences, loadRecords, patchPreferences, saveRecord } from '../src/data/repository';
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', start: '2026-10-05', end: '2026-10-12', budget: null, completed: false, revision: 0, deleted: false, currencies: ['JPY'], countries: ['jp'], budgets: {} };
 beforeEach(() => memory.clear());
 describe('local ledger and durable outbox', () => {
@@ -58,5 +58,24 @@ describe('local ledger and durable outbox', () => {
     await eraseNamespace('alice');
     expect(await loadRecords('alice')).toEqual([]);
     expect(await loadRecords('guest')).toHaveLength(1);
+  });
+  it('leaves the convert-from currency unset until the user picks one', async () => {
+    await patchPreferences('guest', { home: 'MYR', onboarded: true });
+    expect((await loadPreferences('guest')).source).toBeUndefined();
+    await patchPreferences('guest', { source: 'JPY' });
+    await patchPreferences('guest', { home: 'EUR' });
+    expect((await loadPreferences('guest')).source).toBe('JPY');
+  });
+  it('starts favourites as just the chosen home currency, then keeps them', async () => {
+    expect((await loadPreferences('guest')).favorites).toEqual(['SGD']);
+    await patchPreferences('guest', { home: 'MYR', onboarded: true });
+    expect((await loadPreferences('guest')).favorites).toEqual(['MYR']);
+    await patchPreferences('guest', { favorites: ['MYR', 'JPY'] });
+    await patchPreferences('guest', { home: 'EUR' });
+    expect((await loadPreferences('guest')).favorites).toEqual(['MYR', 'JPY']);
+    await patchPreferences('alice', { onboarded: true });
+    expect((await loadPreferences('alice')).favorites).toEqual(['MYR', 'JPY']);
+    await patchPreferences('guest', { favorites: [] });
+    expect((await loadPreferences('guest')).favorites).toEqual([]);
   });
 });

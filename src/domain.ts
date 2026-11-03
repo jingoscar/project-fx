@@ -58,16 +58,19 @@ export type Expense = z.infer<typeof expenseSchema>;
 export const recordSchema = z.union([tripSchema, expenseSchema]);
 export type RecordData = Trip | Expense;
 export const prefsSchema = z.object({
-  home: currencySchema.default('SGD'), source: currencySchema.default('JPY'),
+  home: currencySchema.default('SGD'),
+  // Unset on a fresh install so Convert can ask instead of assuming a destination.
+  source: currencySchema.optional(),
   activeTrip: z.string().uuid().nullable().default(null), onboarded: z.boolean().default(false),
   fee: z.string().default('0'), hideSpend: z.boolean().default(true),
-  favorites: z.array(currencySchema).default(['SGD', 'JPY', 'USD', 'EUR']),
+  // Unset until first saved: starts as just the home currency, then only the user changes it.
+  favorites: z.array(currencySchema).optional(),
   lastCategory: categorySchema.default('Other'),
   stamped: z.array(z.string()).default([]),
   ledger: z.enum(['trip', 'everyday']).default('trip'),
   autoLog: z.boolean().default(false),
   merchantCategories: z.record(z.string(), categorySchema).default({}),
-});
+}).transform(p => ({ ...p, favorites: p.favorites ?? [p.home] }));
 export type Preferences = z.infer<typeof prefsSchema>;
 
 export function localDate(date = new Date()) {

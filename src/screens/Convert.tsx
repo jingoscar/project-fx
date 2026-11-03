@@ -31,7 +31,9 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   const homeDefault = trip ? trip.home : model.preferences.home;
   const tint = tripTint(trip);
   const fee = model.preferences.fee;
-  const [source, setSource] = useState<Currency>(model.preferences.source);
+  const [source, setSource] = useState<Currency>(model.preferences.source ?? homeDefault);
+  // Fresh installs have no 'from' currency yet: show a placeholder and a hint instead of guessing one.
+  const [chosen, setChosen] = useState(!!model.preferences.source);
   const [target, setTarget] = useState<Currency>(homeDefault);
   const [swaps, setSwaps] = useState(0);
   const [amount, setAmount] = useState('');
@@ -64,10 +66,10 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     if (!reduced) nudge.value = withSequence(withTiming(7, { duration: 40 }), withSpring(0, { stiffness: 900, damping: 9, velocity: -600 }));
   }
   useEffect(() => {
-    if (route.params?.source) { setSource(route.params.source); setSwaps(0); }
+    if (route.params?.source) { setSource(route.params.source); setChosen(true); setSwaps(0); }
     if (route.params?.reset) setAmount('');
   }, [route.params]);
-  useEffect(() => { setSource(model.preferences.source); setManual(null); }, [model.preferences.source]);
+  useEffect(() => { if (model.preferences.source) { setSource(model.preferences.source); setChosen(true); } setManual(null); }, [model.preferences.source]);
   useEffect(() => { setTarget(homeDefault); setManual(null); }, [homeDefault]);
   let inputError = '';
   let minor: string | null = null;
@@ -95,13 +97,13 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     if (!travelNative) return;
     const native = travelNative;
     let active = true;
-    Promise.all(widgetSources(model.preferences.source, homeDefault, model.preferences.favorites).map(code => cachedRate(code, homeDefault)))
-      .then(rates => active ? native.writeWidget(JSON.stringify(widgetSnapshot({ records: model.records, preferences: model.preferences, pro: model.pro, source: model.preferences.source, home: homeDefault, rates }))) : undefined)
+    Promise.all(widgetSources(model.preferences.source ?? homeDefault, homeDefault, model.preferences.favorites).map(code => cachedRate(code, homeDefault)))
+      .then(rates => active ? native.writeWidget(JSON.stringify(widgetSnapshot({ records: model.records, preferences: model.preferences, pro: model.pro, source: model.preferences.source ?? homeDefault, home: homeDefault, rates }))) : undefined)
       .catch(e => report(e, 'app'));
     return () => { active = false; };
   }, [reference, homeDefault, model.records, model.preferences, model.pro]);
   function pickSource(code: Currency) {
-    setSource(code); setManual(null);
+    setSource(code); setChosen(true); setManual(null);
     void model.attempt(() => model.updatePreferences({ source: code }));
   }
   function pickTarget(code: Currency) {
@@ -115,17 +117,18 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     setSwaps(n => n + 1);
   }
   const sameCurrency = source === target;
-  const rateLine = sameCurrency ? 'Same currency. No conversion fee.'
+  const rateLine = !chosen ? 'Choose a currency to convert from.' : sameCurrency ? 'Same currency. No conversion fee.'
     : rate ? `${rateText({ source, home: target, value: rate.value })}${fee === '0' ? '' : ` \u00b7 ${swapped ? 'after' : 'incl.'} ${fee}% fee`}${rateAge(rate) > 3 ? ' \u00b7 older rate' : ''}`
       : message;
-  const shown = converted ? digitsOnly(converted, to) : amount && !inputError ? '\u2014' : digitsOnly('0', to);
+  const shown = !chosen ? '\u2014' : converted ? digitsOnly(converted, to) : amount && !inputError ? '\u2014' : digitsOnly('0', to);
 
   // At accessibility text sizes the card outgrows the screen, so the page scrolls instead of pinning the keypad.
   return <Page fixed={useWindowDimensions().fontScale <= 1.25} compact>
     <ScreenHeader title="Convert." />
     <Card style={{ padding: 0, gap: 0 }}>
-      <Animated.View key={`from${swaps}`} entering={swaps ? arrive('below', reduced) : undefined} style={styles.row}>
-        <CurrencyPicker inline label="Convert from" value={from} onChange={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />
+      <Animated.View key={`from${swaps}`} entering={swaps ? arrive('below', reduced) : undefined} style={[styles.row, { zIndex: 2 }]}>
+        <CurrencyPicker inline label="Convert from" value={from} placeholder={!chosen}
+          hint={chosen ? undefined : `Tap to see all ${currencyCodes.length} currencies`} onChange={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />
         <Animated.View style={[{ flex: 1 }, nudgeStyle]}>
           <TextInput accessibilityLabel={`Amount in ${from}`} testID="foreign-amount" value={groupTyped(amount)} onChangeText={text => setAmount(ungroupTyped(text))} placeholder="0" placeholderTextColor={c.muted}
             keyboardType="decimal-pad" showSoftInputOnFocus={false} maxLength={20} selectionColor={tint}
@@ -134,7 +137,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
       </Animated.View>
       <View style={styles.seam}>
         <View style={[styles.line, { width: 18, backgroundColor: c.line }]} />
-        <Press scale={0.9} accessibilityRole="button" accessibilityLabel={`Swap, convert ${to} to ${from}`} onPress={swap}>
+        <Press scale={0.9} disabled={!chosen} accessibilityRole="button" accessibilityLabel={`Swap, convert ${to} to ${from}`} onPress={swap}>
           <View style={[styles.swap, { backgroundColor: tint }]}>
             <Animated.View style={{ transform: [{ rotate: `${swaps * 180}deg` }], transitionProperty: 'transform', transitionDuration: reduced ? 0 : 320, transitionTimingFunction: EASE_OUT }}>
               <Icon name="arrow.up.arrow.down" size={15} color="#fff" fallback={'\u21c5'} />
@@ -155,7 +158,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
           onPress={() => { haptic('select'); setDetails(true); }}>
           <T numberOfLines={2} style={[s.small, { color: c.muted }]}>{rateLine} <T style={[s.small, { color: c.accent, fontWeight: '600' }]}>Details</T></T>
         </Pressable>
-        {!!foreign && foreign !== '0' && <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
+        {chosen && !!foreign && foreign !== '0' && <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
           <Press accessibilityRole="button" accessibilityLabel={`Save ${digitsOnly(foreign, source)} ${source} as an expense`}
             onPress={() => { haptic('tap'); navigation.navigate('ExpenseEdit', { amount: foreign, currency: source, rate }); }}>
             <View style={[styles.save, { backgroundColor: tint }]}>

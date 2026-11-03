@@ -17,10 +17,14 @@ export function exclusive<T>(work: () => Promise<T>): Promise<T> {
 export async function loadRecords(namespace: string) {
   return (await readPrefix(`${namespace}/record/`)).map(row => recordSchema.parse(JSON.parse(row.value!)));
 }
-export async function loadPreferences(namespace: string): Promise<Preferences> {
+// Raw stored JSON, so a patch merges into what was saved rather than into filled-in defaults.
+async function storedPreferences(namespace: string): Promise<Record<string, unknown>> {
   const rows = await readPrefix(`${namespace}/preferences`);
-  if (!rows.length && namespace !== 'guest') return loadPreferences('guest');
-  return prefsSchema.parse(rows.length ? JSON.parse(rows[0].value!) : {});
+  if (!rows.length) return namespace === 'guest' ? {} : storedPreferences('guest');
+  return JSON.parse(rows[0].value!);
+}
+export async function loadPreferences(namespace: string): Promise<Preferences> {
+  return prefsSchema.parse(await storedPreferences(namespace));
 }
 async function outboxSequence(namespace: string) {
   const key = `${namespace}/outbox-sequence`;
@@ -33,7 +37,7 @@ export async function savePreferences(namespace: string, preferences: Preference
 }
 export async function patchPreferences(namespace: string, patch: Partial<Preferences>) {
   return exclusive(async () => {
-    const next = prefsSchema.parse({ ...await loadPreferences(namespace), ...patch });
+    const next = prefsSchema.parse({ ...await storedPreferences(namespace), ...patch });
     await savePreferences(namespace, next);
     return next;
   });
