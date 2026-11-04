@@ -11,6 +11,7 @@ import { travelNative } from '../../modules/travel-native';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { AppleSignIn, canPromoteSignIn } from '../components/AppleSignIn';
+import { clearAlerts } from '../services/alerts';
 import { Badge, Button, Card, Group, Hero, Icon, Label, ListRow, Page, Press, ProTag, T, Title, Toggle, haptic, useTheme } from '../ui';
 
 export function SettingsScreen() {
@@ -36,7 +37,7 @@ export function SettingsScreen() {
       <Button title="Use other device's version" onPress={() => model.attempt(async () => { await acceptRemote(model.namespace, model.conflict!); await model.reload(); await model.syncNow(); })} />
       <T style={s.muted}>Replacing also discards later pending edits to this record. Export first to retain them.</T></Card>}
     <Label>Conversion defaults</Label><CurrencyPicker label="Home currency" value={model.preferences.home} onChange={home => void model.attempt(() => model.updatePreferences({ home }))} />
-    <T style={s.muted}>Used for new trips and Everyday spending. Existing trips retain their home currency and historical totals. Fee settings are in Convert &gt; Rate details.</T>
+    <T style={s.muted}>Used for new trips and Everyday spending. Existing trips retain their home currency and historical totals.</T>
     <Label>Auto-log</Label>
     <Group><ListRow icon="wave.3.right" title="Apple Pay purchases" detail={model.preferences.autoLog ? 'On' : 'Off'} onPress={() => navigation.navigate('AutoLog')} /></Group>
     <Label>Home Screen widget</Label>
@@ -60,6 +61,7 @@ export function SettingsScreen() {
     {confirmDelete && <Card><T>{signedIn ? 'Permanently delete your cloud account and its records, then erase this account on this device? Other offline devices clear on their next sign-in check. Apple reauthentication is required.' : 'Permanently erase guest trips, expenses, and preferences on this device? Export a copy first. This cannot be undone.'}</T>
       <Button destructive title="Permanently delete" onPress={() => model.attempt(async () => {
         const namespace = model.namespace;
+        await clearAlerts();
         await clearWidget();
         if (signedIn) await deleteAccount();
         await eraseNamespace(namespace); dropAllBackgrounds(); await model.reload(); setConfirmDelete(false);

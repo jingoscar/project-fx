@@ -3,7 +3,7 @@ import { parseWalletAmount, possibleDuplicate, rememberMerchant, walletDraft, wa
 import { expenseSchema, prefsSchema, type Trip } from '../src/domain';
 
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [], budgets: {} };
-const prefs = prefsSchema.parse({ home: 'SGD', fee: '1.5', merchantCategories: { 'lawson': 'Food' } });
+const prefs = prefsSchema.parse({ home: 'SGD', merchantCategories: { 'lawson': 'Food' } });
 const entry = (amount: string, at = '2026-10-06T03:00:00Z'): InboxEntry =>
   ({ id: '44444444-4444-4444-8444-444444444444', amount, merchant: ' Lawson ', at, timezone: 'Asia/Tokyo' });
 
@@ -42,7 +42,7 @@ describe('wallet drafts', () => {
   it('builds a reviewable expense that remembers the merchant category', () => {
     const draft = walletDraft(entry('¥1,200'), [trip], prefs)!;
     expect(draft.home).toBe('SGD');
-    expect(expenseSchema.parse(draft.expense)).toMatchObject({ tripId: trip.id, amount: '1200', currency: 'JPY', fee: '1.5', category: 'Food', name: 'Lawson', source: 'wallet', review: true, homeAmount: null });
+    expect(expenseSchema.parse(draft.expense)).toMatchObject({ tripId: trip.id, amount: '1200', currency: 'JPY', fee: '0', category: 'Food', name: 'Lawson', source: 'wallet', review: true, homeAmount: null });
     const everyday = walletDraft(entry('$4.50', '2026-11-01T03:00:00Z'), [trip], prefs)!.expense;
     expect(everyday).toMatchObject({ tripId: null, currency: 'SGD', fee: '0' });
     expect(walletDraft(entry('-$4.50'), [trip], prefs)).toBeNull();

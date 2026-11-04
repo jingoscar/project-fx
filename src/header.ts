@@ -13,6 +13,8 @@ export function translucentHeader(c: Palette) {
     headerTransparent: true,
     headerBlurEffect: liquidGlassBars ? undefined : 'systemChromeMaterial',
     headerShadowVisible: false,
+    // iOS 27 resolves 'automatic' to a hard cut under the bar; ask for the soft fade explicitly.
+    scrollEdgeEffects: { top: 'soft' },
     headerLargeTitleEnabled: false,
     headerTitleAlign: 'center',
     headerTintColor: c.ink,

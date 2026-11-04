@@ -44,9 +44,9 @@ A secondary quoted-conversion comparison can expose an exchange markup: with an 
 
 ### Proposed launch scope
 
-**Include:** quick conversion; currency search/favorites; daily-rate caching; fee estimate; manually entered rate when necessary; quoted-conversion comparison; trip creation/selection/completion; confirmed expense entry, editing and deletion; original-currency and saved-home totals; optional budget; local persistence; optional Apple/Supabase sync; small/medium Swift widgets; rich recap; one-time purchase/restore; personal-data controls; formatted CSV and share images for Pro.
+**Include:** quick conversion; currency search/favorites; daily-rate caching; manually entered rate when necessary; trip creation/selection/completion; confirmed expense entry, editing and deletion; original-currency and saved-home totals; optional budget; local persistence; optional Apple/Supabase sync; small/medium Swift widgets; rich recap; one-time purchase/restore; personal-data controls; formatted CSV and share images for Pro.
 
-**Exclude:** bank/card integrations, payments or money exchange, receipt OCR, AI recommendations, local retail-price databases, location tracking, social feeds, group bills, expense splitting, mileage/tax accounting, photo storage, automatic expense detection, notifications, Live Activities, Lock Screen widgets, subscriptions, and per-trip purchases.
+**Exclude:** bank/card integrations, payments or money exchange, receipt OCR, AI recommendations, local retail-price databases, location tracking, social feeds, group bills, expense splitting, mileage/tax accounting, photo storage, automatic expense detection, Live Activities, Lock Screen widgets, subscriptions, and per-trip purchases. (Notifications were excluded at launch; opt-in daily/weekly rate alerts were added 2026-11-03.) Fee estimates and quoted-conversion comparison were removed 2026-11-03; rate details became a dedicated Rates screen (history, alerts, manual rate). Older sections below describe the original plan.
 
 No ad SDK or tracking-based monetization. No third-party imagery or Spotify branding; borrow the general idea of a paced personal recap, not another product's visual assets.
 

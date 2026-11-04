@@ -22,7 +22,7 @@ Start with your home currency. Convert without an account, then **Save expense â
 
 ## Implemented
 
-- Daily Frankfurter reference rates, validated pair/date, persistent cache, manual rates, fee estimates and quoted-conversion comparison.
+- Daily Frankfurter reference rates, validated pair/date, persistent cache and manual rates.
 - Decimal-safe money calculations, currency minor units, captured historical conversions, actual-charge overrides and explicit unconverted entries.
 - Trips (three on the free tier), destinations, optional budgets, category totals, a Passport of every trip, expense editing/deletion and undo. Each trip takes a color from its first destination.
 - SQLite on iOS; atomic IndexedDB transactions on web. Confirmed saves survive relaunch.
@@ -31,6 +31,7 @@ Start with your home currency. Convert without an account, then **Save expense â
 - Swift StoreKit 2 non-consumable purchase, verified entitlements, transaction updates, restore and revocation reconciliation.
 - Pro (one-time purchase): unlimited trips, Passport world map with countries/continents/days away, five-chapter trip story with three share-card designs (redacted PNG on iOS), budget pacing with a daily allowance and per-category budgets, the converted price in up to three starred currencies, large and Lock Screen widgets, and formatted CSV export. The free tier creates up to three trips; reaching the limit only gates *creating* a trip, never reading or editing one. Basic JSON data export remains free.
 - Account-deletion Edge Function with Apple reauthentication/token revocation. Guest data can be erased independently.
+- Rates screen (tap the rate under a conversion, or long-press a favourite rate): pick and swap the pair, 1M/6M/1Y history, set your own rate for Convert, and free daily/weekly rate alerts with a confirm step. Alerts are a push around 9:00 local time with the reference rate and its change, per currency pair, no account needed. Tapping one opens Rates on that pair. Daily alerts send only when there is a newer reference rate (none on weekends or holidays); weekly ones arrive on Mondays.
 
 ## Configure real services
 
@@ -47,6 +48,33 @@ Copy `.env.example` to `.env`. Only the Supabase URL and publishable key belong 
 Sync runs on launch/foreground and after writes, or via **Settings â†’ Sync now**. Every Apple sign-in automatically merges this device's guest trips and expenses into the account without an import prompt. Existing local account records are not overwritten, repeat imports do not duplicate records, and guest originals remain until explicitly erased. Network errors leave the outbox intact. Conflicting edits are not overwritten: Settings shows both versions and lets you export the local version before accepting the remote one.
 
 The database locks a per-account revision counter inside each write transaction so a pull cursor cannot skip a late commit. Table writes are not granted to app users; the ownership-checking RPC is the mutation path. Tombstones and receipts are retained: define/test a compaction policy before introducing retention limits.
+
+### Rate alerts (APNs)
+
+Alerts are stored per device push token in `public.rate_alerts` (`supabase/migrations/202611030001_rate_alerts.sql`). The app can only call `set_rate_alert`/`remove_rate_alerts`; only the service role can read the table or claim due alerts. The app hides the alert control unless Supabase is configured.
+
+1. In the Apple Developer portal, enable **Push Notifications** on the app identifier, and create an APNs auth key (`.p8`). The app's `Pouchy.entitlements` already carries `aps-environment`; Xcode switches it to production when exporting for the App Store.
+2. Apply the migration, then deploy: `supabase functions deploy send-rate-alerts --use-api` (`config.toml` turns gateway JWT verification off for it; it checks its own secret).
+3. Set secrets: `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (`"$(cat AuthKey_XXXX.p8)"`), `APNS_TOPIC` (the app bundle id), `APPLE_TEAM_ID` (shared with deletion), and `RATE_ALERTS_SECRET` (a long random string, e.g. `openssl rand -hex 32`). Until all are set the function answers `503 not_configured` and claims nothing.
+4. Schedule it hourly (Integrations â†’ Cron, or SQL with `pg_cron` + `pg_net`), keeping the secret in Vault. **Replace both placeholders**: `<RATE_ALERTS_SECRET>` with the exact value from step 3, and `<project-ref>` with your project ref. Left as-is, every run fails (`Bad hostname`) or the function answers 401. The 30-second timeout matters: `pg_net` gives up after 5 seconds by default, before the function has fetched rates and talked to APNs.
+
+   ```sql
+   select vault.create_secret('<RATE_ALERTS_SECRET>', 'rate_alerts_secret');
+   select cron.schedule('rate-alerts', '5 * * * *', $$
+     select net.http_post(
+       url := 'https://<project-ref>.supabase.co/functions/v1/send-rate-alerts',
+       headers := jsonb_build_object('Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'rate_alerts_secret')),
+       timeout_milliseconds := 30000)
+   $$);
+   ```
+
+   `net.http_post` only queues the request, so the cron history says "succeeded" even when the function rejects it. Check the function's real answer (expect 200 and the counts below):
+
+   ```sql
+   select status_code, content, error_msg, created from net._http_response order by created desc limit 5;
+   ```
+
+Each run claims alerts that are due (9:00â€“11:59 local, not yet claimed today, Mondays for weekly) atomically, so overlapping runs never double-send. It fetches each pair once from Frankfurter and sends via APNs with a six-hour expiry. Development-build tokens are retried on the sandbox host, and tokens Apple reports as gone are deleted. A claimed alert that fails to send is skipped until its next slot (at most once, never repeated). The JSON response has counts only (`sent`, `skipped`, `unavailable`, `failed`, `removed`) and never includes tokens. Read it with the `net._http_response` query above.
 
 ### iOS identity, widget and StoreKit
 

@@ -53,7 +53,7 @@ export function walletDraft(entry: InboxEntry, records: RecordData[], preference
   const name = entry.merchant.trim().slice(0, 80);
   return { home, expense: {
     kind: 'expense', id: entry.id.toLowerCase(), revision: 0, deleted: false, tripId: trip?.id ?? null,
-    amount: parsed.amount, currency: parsed.currency, homeAmount: null, rate: null, fee: parsed.currency === home ? '0' : preferences.fee,
+    amount: parsed.amount, currency: parsed.currency, homeAmount: null, rate: null, fee: '0',
     actual: false, category: preferences.merchantCategories[merchantKey(name)] ?? 'Other', name, note: '', date,
     occurredAt: new Date(entry.at).toISOString(), timezone: entry.timezone, source: 'wallet', review: true,
   } };

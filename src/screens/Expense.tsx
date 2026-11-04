@@ -59,14 +59,16 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
   let rate = fetched;
   let minor = '0';
   let savedHome: string | null = null;
-  let fee = original?.fee ?? model.preferences.fee;
+  // Fee estimates are gone; only a kept legacy home amount keeps the fee it was saved with.
+  let fee = '0';
   try {
     minor = amount ? parseAmount(amount, currency) : '0';
     const unchanged = original && original.amount === minor && original.currency === currency && !manual && original.homeAmount !== null && originalHome === home;
     rate = unchanged ? original.rate : !original && date === localDate() && route.params.rate?.source === currency && route.params.rate.home === home ? route.params.rate : fetched;
     if (manual) rate = rateSchema.parse({ source: currency, home, value: manual.replace(separator(), '.'), provider: 'Manual', date, fetchedAt: new Date().toISOString() });
-    if (currency === home) fee = '0';
-    savedHome = unchanged && !(original.actual && !actual) ? original.homeAmount : rate || currency === home ? convert(minor, currency, home, rate, fee) : null;
+    const kept = unchanged && !(original.actual && !actual);
+    if (kept) fee = original.fee;
+    savedHome = kept ? original.homeAmount : rate || currency === home ? convert(minor, currency, home, rate) : null;
     if (actual) savedHome = parseAmount(actual, home);
     // An untouched empty field just keeps Confirm disabled; no error before the user has typed.
     if (minor === '0' && amount) error = 'Enter an amount greater than zero.';
@@ -133,7 +135,7 @@ export function ExpenseScreen({ route, navigation: nav }: NativeStackScreenProps
     <CurrencyPicker label="Purchase currency" value={currency} onChange={code => { setCurrencyPicked(true); setCurrency(code); }} />
     <Field label="Original amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder={major('0', currency).replace('.', separator())} />
     <Hero tint={tint} style={{ gap: 4 }}><T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, s.white]}>{savedHome === null ? 'Unconverted' : money(savedHome, home)}</T>
-      <T style={[s.small, s.white]}>{actual ? 'Known actual home charge' : `Saved estimate / ${fee}% fee`}</T>
+      <T style={[s.small, s.white]}>{actual ? 'Known actual home charge' : 'Saved estimate'}</T>
       <T style={[s.small, { color: 'rgba(255,255,255,0.8)' }]}>{rate ? `${rate.provider}: ${rate.date} / ${rate.value}` : message}</T></Hero>
     <View style={s.wrap}>{categories.map(cat => <Chip key={cat} title={cat} icon={categorySymbols[cat]} selected={cat === category} tint={categoryColors[cat]} onPress={() => setCategory(cat)} />)}</View>
     <Card>

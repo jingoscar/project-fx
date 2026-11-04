@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amount, boardRate, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
+import { amount, boardRate, firstAlert, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
 
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.009', date: '2026-10-12', fetchedAt: '2026-10-12T00:00:00.000Z', provider: 'Frankfurter' };
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [], budgets: {} };
@@ -12,19 +12,16 @@ describe('money contract', () => {
     expect(() => parseAmount('1.2', 'JPY')).toThrow();
   });
   it('converts decimal-exactly and rounds only the destination', () => {
-    expect(convert('2400', 'JPY', 'SGD', rate, '0')).toBe('2160');
-    expect(convert('2400', 'JPY', 'SGD', rate, '3')).toBe('2225');
-    expect(convert('1', 'JPY', 'SGD', { ...rate, value: '0.005' }, '0')).toBe('1');
+    expect(convert('2400', 'JPY', 'SGD', rate)).toBe('2160');
+    expect(convert('1', 'JPY', 'SGD', { ...rate, value: '0.005' })).toBe('1');
   });
-  it('skips fees for identity and refuses unknown or mismatched rates', () => {
-    expect(convert('2400', 'SGD', 'SGD', null, '25')).toBe('2400');
-    expect(() => convert('1', 'JPY', 'SGD', null, '0')).toThrow();
-    expect(() => convert('1', 'EUR', 'SGD', rate, '0')).toThrow();
-    expect(() => convert('1', 'JPY', 'SGD', rate, '26')).toThrow();
-    expect(convertBack('2160', 'SGD', 'JPY', rate, '0')).toBe('2400');
-    expect(convertBack('2225', 'SGD', 'JPY', rate, '3')).toBe('2400');
-    expect(convertBack('2400', 'SGD', 'SGD', null, '3')).toBe('2400');
-    expect(() => convertBack('2160', 'JPY', 'SGD', rate, '0')).toThrow();
+  it('passes identity through and refuses unknown or mismatched rates', () => {
+    expect(convert('2400', 'SGD', 'SGD', null)).toBe('2400');
+    expect(() => convert('1', 'JPY', 'SGD', null)).toThrow();
+    expect(() => convert('1', 'EUR', 'SGD', rate)).toThrow();
+    expect(convertBack('2160', 'SGD', 'JPY', rate)).toBe('2400');
+    expect(convertBack('2400', 'SGD', 'SGD', null)).toBe('2400');
+    expect(() => convertBack('2160', 'JPY', 'SGD', rate)).toThrow();
   });
   it('validates localized input and rejects grouping/ambiguous input', () => {
     expect(parseAmount('12,34', 'EUR', 'de-DE')).toBe('1234');
@@ -63,9 +60,10 @@ describe('money contract', () => {
   });
   it('only accepts Pouchy conversion deep links', () => {
     expect(parseLink('https://example.com/convert')).toBeNull();
-    expect(parseLink(`pouchy://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY', expense: null });
-    expect(parseLink(`pouchy://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null, expense: null });
-    expect(parseLink('pouchy://convert?source=BAD&trip=bad')).toEqual({ screen: 'convert', trip: null, source: null, expense: null });
+    expect(parseLink(`pouchy://convert?trip=${trip.id}&source=JPY`)).toEqual({ screen: 'convert', trip: trip.id, source: 'JPY', home: null, expense: null });
+    expect(parseLink(`pouchy://trip?trip=${trip.id}`)).toEqual({ screen: 'trip', trip: trip.id, source: null, home: null, expense: null });
+    expect(parseLink('pouchy://convert?source=BAD&trip=bad&home=XXX')).toEqual({ screen: 'convert', trip: null, source: null, home: null, expense: null });
+    expect(parseLink('pouchy://convert?source=SGD&home=JPY')).toMatchObject({ screen: 'convert', source: 'SGD', home: 'JPY' });
     expect(parseLink('pouchy://logged?expense=44444444-4444-4444-8444-44444444444A')).toMatchObject({ screen: 'logged', expense: '44444444-4444-4444-8444-44444444444a' });
     expect(parseLink('pouchy://logged?expense=nope')).toMatchObject({ screen: 'logged', expense: null });
     expect(parseLink('pouchy://everyday')).toMatchObject({ screen: 'everyday', trip: null });
@@ -185,5 +183,17 @@ describe('board rates', () => {
     expect(boardRate('0.0000835', 'en-US')).toEqual({ unit: '100,000', value: '8.35' });
     expect(boardRate('165.327', 'en-US')).toEqual({ unit: '1', value: '165' });
     expect(boardRate('17234.5', 'en-US')).toEqual({ unit: '1', value: '17,235' });
+  });
+  it('says when the first rate alert arrives, matching the 9:00 to 11:59 claim window', () => {
+    const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, 1 + day, hour, minute); // 1 Nov 2026 is a Sunday
+    expect(firstAlert('daily', at(2, 8, 30))).toBe('today around 9:00');
+    expect(firstAlert('daily', at(2, 11, 4))).toBe('within the hour');
+    expect(firstAlert('daily', at(2, 11, 5))).toBe('tomorrow around 9:00');
+    expect(firstAlert('daily', at(2, 16))).toBe('tomorrow around 9:00');
+    expect(firstAlert('weekly', at(1, 8))).toBe('today around 9:00');
+    expect(firstAlert('weekly', at(1, 10))).toBe('within the hour');
+    expect(firstAlert('weekly', at(1, 15))).toBe('next Monday around 9:00');
+    expect(firstAlert('weekly', at(3, 8))).toBe('Monday around 9:00');
+    expect(firstAlert('weekly', at(0, 20))).toBe('tomorrow around 9:00');
   });
 });

@@ -1,0 +1,25 @@
+diff --git a/node_modules/@react-navigation/bottom-tabs/lib/module/unstable/NativeScreen/NativeScreen.js b/node_modules/@react-navigation/bottom-tabs/lib/module/unstable/NativeScreen/NativeScreen.js
+index 96689bd..6817202 100644
+--- a/node_modules/@react-navigation/bottom-tabs/lib/module/unstable/NativeScreen/NativeScreen.js
++++ b/node_modules/@react-navigation/bottom-tabs/lib/module/unstable/NativeScreen/NativeScreen.js
+@@ -86,6 +86,7 @@ export function NativeScreen({
+       // Needed to show search bar in tab bar with systemItem=search
+       ,
+       stackPresentation: "push",
++      scrollEdgeEffects: options.scrollEdgeEffects,
+       headerConfig: headerConfig,
+       onHeaderHeightChange: onHeaderHeightChange,
+       children: /*#__PURE__*/_jsx(AnimatedHeaderHeightContext.Provider, {
+diff --git a/node_modules/@react-navigation/bottom-tabs/src/unstable/NativeScreen/NativeScreen.tsx b/node_modules/@react-navigation/bottom-tabs/src/unstable/NativeScreen/NativeScreen.tsx
+index 5c760ca..6fc0fd7 100644
+--- a/node_modules/@react-navigation/bottom-tabs/src/unstable/NativeScreen/NativeScreen.tsx
++++ b/node_modules/@react-navigation/bottom-tabs/src/unstable/NativeScreen/NativeScreen.tsx
+@@ -131,6 +131,8 @@ export function NativeScreen({ route, navigation, options, children }: Props) {
+         screenId={route.key}
+         // Needed to show search bar in tab bar with systemItem=search
+         stackPresentation="push"
++        // @ts-expect-error forwarded from native-stack-style screen options
++        scrollEdgeEffects={options.scrollEdgeEffects}
+         headerConfig={headerConfig}
+         onHeaderHeightChange={onHeaderHeightChange}
+       >

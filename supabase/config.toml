@@ -411,3 +411,8 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 [functions.delete-account]
 enabled = true
 verify_jwt = true
+
+# Called by Supabase Cron, not users: the function checks its own RATE_ALERTS_SECRET bearer instead of a user JWT.
+[functions.send-rate-alerts]
+enabled = true
+verify_jwt = false

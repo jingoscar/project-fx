@@ -49,6 +49,7 @@
     "countries-list": "^3.4.1",
     "d3-geo": "^3.1.1",
     "i18n-iso-countries": "^7.14.0",
+    "patch-package": "^8.0.1",
     "topojson-client": "^3.1.0",
     "typescript": "~6.0.3",
     "vite": "^8.3.4",
@@ -65,7 +66,8 @@
     "release:bump": "node scripts/release.mjs bump",
     "test": "vitest run",
     "build:web": "setup-skia-web public && expo export --platform web --output-dir dist/web",
-    "build:ios": "expo export --platform ios --output-dir dist/ios"
+    "build:ios": "expo export --platform ios --output-dir dist/ios",
+    "postinstall": "patch-package"
   },
   "private": true
 }

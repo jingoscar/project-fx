@@ -33,7 +33,7 @@ describe('error policy', () => {
     expect(`${issue.title} ${issue.message}`).not.toMatch(leaks);
   });
   it('shows hand-written messages only for UserError', () => {
-    expect(toIssue(new UserError('Fee must be between 0 and 25 percent.'))).toMatchObject({ kind: 'input', message: 'Fee must be between 0 and 25 percent.' });
+    expect(toIssue(new UserError('A rate for this currency pair is required.'))).toMatchObject({ kind: 'input', message: 'A rate for this currency pair is required.' });
     const unknown = toIssue(new Error('TypeError: undefined is not an object (evaluating \'a.b\')'))!;
     expect(unknown.kind).toBe('unknown');
     expect(`${unknown.title} ${unknown.message}`).not.toMatch(/undefined|evaluating/);

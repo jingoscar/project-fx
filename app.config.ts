@@ -15,15 +15,21 @@ const config: ExpoConfig = {
     appleTeamId: '7PM3FT67TF',
     supportsTablet: false,
     usesAppleSignIn: true,
-    entitlements: { 'com.apple.security.application-groups': [`group.${bundleIdentifier}`] },
-    // Only opt-in Apple sync sends data off the device: account ID, Apple email, and trip/expense records. Never used for tracking.
+    // Xcode switches aps-environment to production when exporting for the App Store.
+    entitlements: { 'com.apple.security.application-groups': [`group.${bundleIdentifier}`], 'aps-environment': 'development' },
+    // Off the device only with opt-in: Apple sync sends account ID, Apple email, and trip/expense records; rate alerts send a
+    // push token, currency pair and time zone. Never used for tracking.
     privacyManifests: {
       NSPrivacyTracking: false,
       NSPrivacyCollectedDataTypes: [
-        'NSPrivacyCollectedDataTypeEmailAddress', 'NSPrivacyCollectedDataTypeUserID',
-        'NSPrivacyCollectedDataTypePurchaseHistory', 'NSPrivacyCollectedDataTypeOtherUserContent',
-      ].map(type => ({
-        NSPrivacyCollectedDataType: type, NSPrivacyCollectedDataTypeLinked: true, NSPrivacyCollectedDataTypeTracking: false,
+        ...[
+          'NSPrivacyCollectedDataTypeEmailAddress', 'NSPrivacyCollectedDataTypeUserID',
+          'NSPrivacyCollectedDataTypePurchaseHistory', 'NSPrivacyCollectedDataTypeOtherUserContent',
+        ].map(type => ({ type, linked: true })),
+        // The rate-alert push token is stored without any account link.
+        { type: 'NSPrivacyCollectedDataTypeDeviceID', linked: false },
+      ].map(({ type, linked }) => ({
+        NSPrivacyCollectedDataType: type, NSPrivacyCollectedDataTypeLinked: linked, NSPrivacyCollectedDataTypeTracking: false,
         NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
       })),
       NSPrivacyAccessedAPITypes: [

@@ -10,12 +10,11 @@ import { useRate } from '../hooks';
 import { cachedRate } from '../services/rates';
 import { widgetSnapshot, widgetSources } from '../widget';
 import { navigation, type Tabs } from '../navigation';
-import { Button, Card, EASE_OUT, Field, Group, Hero, Icon, Label, Page, Press, ProTag, Sheet, T, Title, fonts, haptic, useTheme } from '../ui';
+import { Card, EASE_OUT, Group, Icon, Page, Press, ProTag, Sheet, T, Title, fonts, haptic, useTheme } from '../ui';
 import { tripTint } from '../tint';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Flag } from '../components/Flag';
-import { RateChart } from '../components/RateChart';
 import { ERASE, Keypad, THOUSAND } from '../components/Keypad';
 import { travelNative } from '../../modules/travel-native';
 
@@ -30,7 +29,6 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   const trip = model.records.find((r): r is Trip => r.kind === 'trip' && r.id === model.preferences.activeTrip && !r.deleted);
   const homeDefault = trip ? trip.home : model.preferences.home;
   const tint = tripTint(trip);
-  const fee = model.preferences.fee;
   const [source, setSource] = useState<Currency>(model.preferences.source ?? homeDefault);
   // Fresh installs have no 'from' currency yet: show a placeholder and a hint instead of guessing one.
   const [chosen, setChosen] = useState(!!model.preferences.source);
@@ -39,13 +37,10 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   const [amount, setAmount] = useState('');
   const [more, setMore] = useState(false);
   const [manual, setManual] = useState<Rate | null>(null);
-  const [details, setDetails] = useState(false);
-  const [manualText, setManualText] = useState('');
-  const [merchantQuote, setMerchantQuote] = useState('');
   const swapped = swaps % 2 === 1;
   const from = swapped ? target : source;
   const to = swapped ? source : target;
-  const { rate: reference, message, loading: checking, refresh } = useRate(source, target);
+  const { rate: reference, message } = useRate(source, target);
   const rate = manual?.source === source && manual.home === target ? manual : reference;
   const reduced = useReducedMotion();
   const nudge = useSharedValue(0);
@@ -65,34 +60,31 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     haptic('stamp');
     if (!reduced) nudge.value = withSequence(withTiming(7, { duration: 40 }), withSpring(0, { stiffness: 900, damping: 9, velocity: -600 }));
   }
-  useEffect(() => {
-    if (route.params?.source) { setSource(route.params.source); setChosen(true); setSwaps(0); }
-    if (route.params?.reset) setAmount('');
-  }, [route.params]);
   useEffect(() => { if (model.preferences.source) { setSource(model.preferences.source); setChosen(true); } setManual(null); }, [model.preferences.source]);
   useEffect(() => { setTarget(homeDefault); setManual(null); }, [homeDefault]);
+  // After the defaults above, so a link's pair wins even when it is what mounts the screen.
+  useEffect(() => {
+    if (route.params?.source) { setSource(route.params.source); setChosen(true); setSwaps(0); }
+    if (route.params?.home) { setTarget(route.params.home); setManual(null); }
+    // From Rates: a hand-entered rate for exactly this pair, or null to go back to the provider's.
+    if (route.params && 'manual' in route.params) {
+      const { source: from, home: to, manual: value } = route.params;
+      const parsed = value && from && to ? rateSchema.safeParse({ source: from, home: to, value, provider: 'Manual', date: localDate(), fetchedAt: new Date().toISOString() }) : null;
+      setManual(parsed?.success ? parsed.data : null);
+    }
+    if (route.params?.reset) setAmount('');
+  }, [route.params]);
   let inputError = '';
   let minor: string | null = null;
   let converted: string | null = null;
   try {
     if (amount) {
       minor = parseAmount(amount, from);
-      if (rate || from === to) converted = swapped ? convertBack(minor, from, to, rate, fee) : convert(minor, from, to, rate, fee);
+      if (rate || from === to) converted = swapped ? convertBack(minor, from, to, rate) : convert(minor, from, to, rate);
     }
   } catch (e) { inputError = inputMessage(e, 'Enter a valid amount.'); }
   // The price abroad, whichever side was typed: what gets saved and compared.
   const foreign = swapped ? converted : minor;
-  let comparison = '';
-  try {
-    if (merchantQuote && foreign && rate) {
-      const quoted = parseAmount(merchantQuote, target);
-      const baseline = convert(foreign, source, target, rate, '0');
-      if (new Decimal(baseline).gt(0)) {
-        const diff = new Decimal(quoted).sub(baseline);
-        comparison = `${money(diff.abs().toFixed(0), target)} ${diff.gte(0) ? 'above' : 'below'} the reference (${diff.div(baseline).mul(100).abs().toFixed(1)}%). This is not a judgment of the item price.`;
-      }
-    }
-  } catch { comparison = 'Enter an ungrouped, valid amount in your home currency.'; }
   useEffect(() => {
     if (!travelNative) return;
     const native = travelNative;
@@ -117,8 +109,8 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     setSwaps(n => n + 1);
   }
   const sameCurrency = source === target;
-  const rateLine = !chosen ? 'Choose a currency to convert from.' : sameCurrency ? 'Same currency. No conversion fee.'
-    : rate ? `${rateText({ source, home: target, value: rate.value })}${fee === '0' ? '' : ` \u00b7 ${swapped ? 'after' : 'incl.'} ${fee}% fee`}${rateAge(rate) > 3 ? ' \u00b7 older rate' : ''}`
+  const rateLine = !chosen ? 'Choose a currency to convert from.' : sameCurrency ? 'Same currency.'
+    : rate ? `${rateText({ source, home: target, value: rate.value })}${rate === manual ? ' \u00b7 your rate' : ''}${rateAge(rate) > 3 ? ' \u00b7 older rate' : ''}`
       : message;
   const shown = !chosen ? '\u2014' : converted ? digitsOnly(converted, to) : amount && !inputError ? '\u2014' : digitsOnly('0', to);
 
@@ -154,9 +146,14 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
         </Pressable>
       </Animated.View>
       <View style={[styles.row, { paddingTop: 0, paddingBottom: 14, minHeight: 44 }]}>
-        <Pressable style={{ flex: 1, minHeight: 36, justifyContent: 'center' }} accessibilityRole="button" accessibilityHint="Opens rate, fee and quote details"
-          onPress={() => { haptic('select'); setDetails(true); }}>
-          <T numberOfLines={2} style={[s.small, { color: c.muted }]}>{rateLine} <T style={[s.small, { color: c.accent, fontWeight: '600' }]}>Details</T></T>
+        <Pressable style={{ flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'flex-start' }} disabled={!chosen}
+          accessibilityRole={chosen ? 'button' : 'text'} accessibilityLabel={rateLine} accessibilityHint={chosen ? 'Opens rate history and alerts' : undefined}
+          onPress={() => { haptic('select'); navigation.navigate('Rates', { source, home: target, manual: manual && rate === manual ? manual.value : undefined }); }}>
+          {({ pressed }) => chosen ? <View style={[styles.rates, { backgroundColor: c.fill, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
+            <Icon name="chart.line.uptrend.xyaxis" size={13} color={c.accent} fallback={'\u2197'} />
+            <T numberOfLines={2} style={[s.small, { flexShrink: 1, color: c.ink, fontWeight: '500' }]}>{rateLine}</T>
+            <Icon name="chevron.right" size={11} color={c.muted} fallback={'\u203a'} />
+          </View> : <T numberOfLines={2} style={[s.small, { color: c.muted }]}>{rateLine}</T>}
         </Pressable>
         {chosen && !!foreign && foreign !== '0' && <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
           <Press accessibilityRole="button" accessibilityLabel={`Save ${digitsOnly(foreign, source)} ${source} as an expense`}
@@ -169,51 +166,18 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
         </Animated.View>}
       </View>
       {more && <Animated.View entering={reduced ? FadeIn.duration(150) : FadeInUp.duration(200).easing(easeOut).withInitialValues({ transform: [{ translateY: -6 }] })} exiting={FadeOut.duration(120)}>
-        <AlsoIn source={source} exclude={[source, target]} minor={foreign} fee={fee} />
+        <AlsoIn source={source} exclude={[source, target]} minor={foreign} />
       </Animated.View>}
     </Card>
     {model.pro && <FavouriteRates to={to} from={from} tint={tint} onPick={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />}
     {inputError ? <T accessibilityRole="alert" style={[s.small, { color: c.danger, paddingHorizontal: 4 }]}>{inputError}</T> : null}
     <View style={{ flexGrow: 1, flexBasis: 0 }} />
     <Keypad decimal={decimal} tint={tint} onKey={pressKey} onClear={() => { if (amount) { haptic('stamp'); setAmount(''); } }} />
-    <Sheet visible={details} onClose={() => setDetails(false)}><Page>
-      <Title>A reference.{'\n'}Not a promise.</Title>
-      <T style={s.muted}>{manual ? 'You are using a manually entered rate.' : message}</T>
-      <Hero style={{ gap: 4 }}>
-        {rate ? <>
-          <Label light>{rate.provider}</Label>
-          <T adjustsFontSizeToFit numberOfLines={2} style={[s.amount, s.white, { fontSize: 28, lineHeight: 34 }]}>{`1 ${source} = ${rate.value} ${target}`}</T>
-          <T style={[s.small, s.white]}>{`Observation: ${rate.date}\nChecked: ${new Date(rate.fetchedAt).toLocaleString()}`}</T>
-        </> : <T style={[s.subtitle, s.white]}>No saved rate for this pair.</T>}
-      </Hero>
-      {!sameCurrency && <RateChart source={source} home={target} />}
-      <T style={s.muted}>Card issuers and cash counters can differ. This app cannot determine whether a product is fairly priced or a merchant is honest.</T>
-      <Card>
-        <Field label={`Manual rate: ${target} per 1 ${source}`} value={manualText} onChangeText={setManualText} keyboardType="decimal-pad" />
-        <Button title="Use manual rate" icon="pencil" onPress={() => void model.attempt(async () => {
-          setManual(rateSchema.parse({ source, home: target, value: manualText.replace(separator(), '.'), provider: 'Manual', date: localDate(), fetchedAt: new Date().toISOString() }));
-          setDetails(false);
-        })} />
-        {manual && <Button secondary title="Return to provider rate" onPress={() => { setManual(null); refresh(); }} />}
-        <Button secondary icon="arrow.clockwise" title="Refresh daily reference" loading={checking} onPress={refresh} />
-      </Card>
-      <Card>
-        <Field label="Fee estimate, 0 to 25 percent" value={fee} keyboardType="decimal-pad" onChangeText={next => {
-          if (/^\d{1,2}(\.\d{0,2})?$/.test(next) && Number(next) <= 25) void model.attempt(() => model.updatePreferences({ fee: next }));
-          else if (!next) void model.attempt(() => model.updatePreferences({ fee: '0' }));
-        }} />
-      </Card>
-      <Card>
-        <Field label={`Merchant's quoted ${target} total (optional)`} value={merchantQuote} onChangeText={setMerchantQuote} keyboardType="decimal-pad" />
-        {comparison ? <T style={s.muted}>{comparison}</T> : <T style={s.muted}>Enter a price first to compare a merchant's {target} quote.</T>}
-      </Card>
-      {model.error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{model.error.message}</T> : null}
-    </Page></Sheet>
   </Page>;
 }
 
 // Pro: the same foreign price in up to three more currencies, taken from the user's starred favourites.
-function AlsoIn({ source, exclude, minor, fee }: { source: Currency; exclude: Currency[]; minor: string | null; fee: string }) {
+function AlsoIn({ source, exclude, minor }: { source: Currency; exclude: Currency[]; minor: string | null }) {
   const model = useModelContext();
   const { c, s } = useTheme();
   const extras = model.preferences.favorites.filter(code => !exclude.includes(code)).slice(0, 3);
@@ -228,13 +192,13 @@ function AlsoIn({ source, exclude, minor, fee }: { source: Currency; exclude: Cu
   if (!extras.length) return <View style={[styles.extra, { borderTopColor: c.line }]}>
     <T style={[s.small, { color: c.muted }]}>Star currencies in the currency picker to see this price in them too.</T>
   </View>;
-  return <>{extras.map(code => <AlsoInRow key={code} source={source} target={code} minor={minor} fee={fee} />)}</>;
+  return <>{extras.map(code => <AlsoInRow key={code} source={source} target={code} minor={minor} />)}</>;
 }
-function AlsoInRow({ source, target, minor, fee }: { source: Currency; target: Currency; minor: string | null; fee: string }) {
+function AlsoInRow({ source, target, minor }: { source: Currency; target: Currency; minor: string | null }) {
   const { c } = useTheme();
   const { rate } = useRate(source, target);
   let value = '\u2014';
-  try { if (minor && rate) value = money(convert(minor, source, target, rate, fee), target); } catch { value = '\u2014'; }
+  try { if (minor && rate) value = money(convert(minor, source, target, rate), target); } catch { value = '\u2014'; }
   return <View style={[styles.extra, { borderTopColor: c.line }]} accessible accessibilityLabel={`In ${target}: ${value}`}>
     <Flag code={target} size={22} />
     <T style={{ flex: 1, color: c.muted }}>{target}</T>
@@ -256,18 +220,20 @@ function FavouriteRates({ to, from, tint, onPick }: { to: Currency; from: Curren
           <Icon name={shown.length ? 'pencil' : 'plus'} size={15} color={c.accent} fallback={shown.length ? '\u270e' : '+'} />
         </View>
       </Press>
-      {shown.map(code => <FavouriteRate key={code} source={code} home={to} active={code === from} tint={tint} onPress={() => { haptic('select'); onPick(code); }} />)}
+      {shown.map(code => <FavouriteRate key={code} source={code} home={to} active={code === from} tint={tint} onPress={() => { haptic('select'); onPick(code); }}
+        onLongPress={() => { haptic('stamp'); navigation.navigate('Rates', { source: code, home: to }); }} />)}
     </ScrollView>
     <FavouritesSheet visible={editing} onClose={() => setEditing(false)} />
   </View>;
 }
-function FavouriteRate({ source, home, active, tint, onPress }: { source: Currency; home: Currency; active: boolean; tint: string; onPress: () => void }) {
+function FavouriteRate({ source, home, active, tint, onPress, onLongPress }: { source: Currency; home: Currency; active: boolean; tint: string; onPress: () => void; onLongPress: () => void }) {
   const { c } = useTheme();
   const { rate } = useRate(source, home);
   const quote = rate ? boardRate(rate.value) : null;
   return <Press accessibilityRole="button" accessibilityState={{ selected: active }}
     accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}` : `${source} to ${home}, rate unavailable`}
-    accessibilityHint={`Converts from ${source}`} onPress={onPress}>
+    accessibilityHint={`Converts from ${source}`} onPress={onPress} onLongPress={onLongPress}
+    accessibilityActions={[{ name: 'longpress', label: 'Rate history and alerts' }]} onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'longpress') onLongPress(); }}>
     <View style={[styles.tile, { backgroundColor: c.surface, borderColor: active ? tint : c.line }]}>
       <Flag code={source} size={26} />
       <View>
@@ -314,6 +280,7 @@ const styles = StyleSheet.create({
   seam: { flexDirection: 'row', alignItems: 'center' },
   line: { height: StyleSheet.hairlineWidth },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  rates: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, borderCurve: 'continuous' },
   save: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 14, borderRadius: 18, borderCurve: 'continuous' },
   saveText: { color: '#fff', fontSize: 15, lineHeight: 20, fontWeight: '600' },
   extra: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 18, borderTopWidth: StyleSheet.hairlineWidth },

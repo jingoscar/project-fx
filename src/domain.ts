@@ -49,6 +49,7 @@ export const expenseSchema = z.object({
   // null = the Everyday ledger, valued in the preferred home currency.
   ...common, kind: z.literal('expense'), tripId: z.string().uuid().nullable(),
   amount: minorSchema, currency: currencySchema, homeAmount: minorSchema.nullable(),
+  // Fee estimates were removed; new expenses store '0'. Kept so older records, older app versions and the sync server still validate.
   rate: rateSchema.nullable(), fee: z.string().refine(v => /^\d+(\.\d+)?$/.test(v) && new Decimal(v).gte(0) && new Decimal(v).lte(25)),
   actual: z.boolean(), category: categorySchema, name: z.string().max(80), note: z.string().max(500),
   date: dateSchema, occurredAt: z.string().datetime(), timezone: z.string().max(100),
@@ -62,7 +63,7 @@ export const prefsSchema = z.object({
   // Unset on a fresh install so Convert can ask instead of assuming a destination.
   source: currencySchema.optional(),
   activeTrip: z.string().uuid().nullable().default(null), onboarded: z.boolean().default(false),
-  fee: z.string().default('0'), hideSpend: z.boolean().default(true),
+  hideSpend: z.boolean().default(true),
   // Unset until first saved: starts as just the home currency, then only the user changes it.
   favorites: z.array(currencySchema).optional(),
   lastCategory: categorySchema.default('Other'),
@@ -171,23 +172,19 @@ export function ungroupTyped(input: string, locale?: string) {
 }
 // The keypad types 0-9, so displayed input keeps Latin digits even where the locale writes Arabic-Indic ones.
 const latin = (text: string) => text.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, d => String(d.charCodeAt(0) & 0xf));
-export function convert(minor: string, currency: Currency, home: Currency, rate: Rate | null, fee: string) {
+export function convert(minor: string, currency: Currency, home: Currency, rate: Rate | null) {
   if (currency === home) return minor;
   if (!rate || rate.source !== currency || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
   rateSchema.parse(rate);
-  const markup = new Decimal(fee);
-  if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new UserError('Fee must be between 0 and 25 percent.');
-  return new Decimal(major(minor, currency)).mul(rate.value).mul(markup.div(100).add(1))
+  return new Decimal(major(minor, currency)).mul(rate.value)
     .mul(new Decimal(10).pow(digits(home))).toDecimalPlaces(0).toFixed(0);
 }
-// The reverse question (what does this much home money buy abroad?) answered with the same foreign-to-home rate and fee.
-export function convertBack(minor: string, home: Currency, foreign: Currency, rate: Rate | null, fee: string) {
+// The reverse question (what does this much home money buy abroad?) answered with the same foreign-to-home rate.
+export function convertBack(minor: string, home: Currency, foreign: Currency, rate: Rate | null) {
   if (home === foreign) return minor;
   if (!rate || rate.source !== foreign || rate.home !== home) throw new UserError('A rate for this currency pair is required.');
   rateSchema.parse(rate);
-  const markup = new Decimal(fee);
-  if (!markup.isFinite() || markup.lt(0) || markup.gt(25)) throw new UserError('Fee must be between 0 and 25 percent.');
-  return new Decimal(major(minor, home)).div(rate.value).div(markup.div(100).add(1))
+  return new Decimal(major(minor, home)).div(rate.value)
     .mul(new Decimal(10).pow(digits(foreign))).toDecimalPlaces(0).toFixed(0);
 }
 export function total(expenses: Expense[]) {
@@ -290,19 +287,34 @@ export function mrz({ nation, document, issued, expires, personal }: { nation: s
 export function csv(ledger: Pick<Trip, 'home'>, expenses: Expense[]) {
   const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replaceAll('"', '""')}"`;
   return [
-    ['Date', 'Name', 'Category', 'Currency', 'Amount', 'Home currency', 'Home amount', 'Rate', 'Rate date', 'Fee %', 'Actual charge', 'Note'],
+    ['Date', 'Name', 'Category', 'Currency', 'Amount', 'Home currency', 'Home amount', 'Rate', 'Rate date', 'Actual charge', 'Note'],
     ...expenses.filter(e => !e.deleted).map(e => {
       const home = e.rate?.home ?? ledger.home;
       return [e.date, e.name, e.category, e.currency, major(e.amount, e.currency), home,
-        e.homeAmount === null ? '' : major(e.homeAmount, home), e.rate?.value ?? '', e.rate?.date ?? '', e.fee, String(e.actual), e.note];
+        e.homeAmount === null ? '' : major(e.homeAmount, home), e.rate?.value ?? '', e.rate?.date ?? '', String(e.actual), e.note];
     }),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
-export function parseLink(url: string): { screen: 'convert' | 'trip' | 'logged' | 'everyday'; trip: string | null; source: Currency | null; expense: string | null } | null {
+export type AlertFrequency = 'daily' | 'weekly';
+// When the first alert should arrive, mirroring claim_rate_alerts: the hourly run at :05 sends 9:00 to 11:59 local, and a
+// sign-up from noon counts as already sent today. Weekly ones go out on Mondays.
+export function firstAlert(frequency: AlertFrequency, now: Date) {
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  const monday = now.getDay() === 1;
+  if (frequency === 'daily' || monday) {
+    if (minutes < 9 * 60) return 'today around 9:00';
+    if (minutes < 11 * 60 + 5) return 'within the hour';
+  }
+  if (frequency === 'daily' || now.getDay() === 0) return 'tomorrow around 9:00';
+  return now.getDay() === 1 ? 'next Monday around 9:00' : 'Monday around 9:00';
+}
+export function parseLink(url: string): { screen: 'convert' | 'trip' | 'logged' | 'everyday'; trip: string | null; source: Currency | null; home: Currency | null; expense: string | null } | null {
   const parsed = new URL(url);
   if (parsed.protocol !== 'pouchy:' || !(['convert', 'trip', 'logged', 'everyday'] as const).includes(parsed.hostname as never)) return null;
   const trip = z.string().uuid().safeParse(parsed.searchParams.get('trip'));
   const source = currencySchema.safeParse(parsed.searchParams.get('source'));
+  const home = currencySchema.safeParse(parsed.searchParams.get('home'));
   const expense = z.string().uuid().safeParse(parsed.searchParams.get('expense'));
-  return { screen: parsed.hostname as 'convert' | 'trip' | 'logged' | 'everyday', trip: trip.success ? trip.data : null, source: source.success ? source.data : null, expense: expense.success ? expense.data.toLowerCase() : null };
+  return { screen: parsed.hostname as 'convert' | 'trip' | 'logged' | 'everyday', trip: trip.success ? trip.data : null, source: source.success ? source.data : null,
+    home: home.success ? home.data : null, expense: expense.success ? expense.data.toLowerCase() : null };
 }

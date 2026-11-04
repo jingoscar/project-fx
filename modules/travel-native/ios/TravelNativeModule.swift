@@ -97,6 +97,7 @@ public class TravelNativeModule: Module {
     AsyncFunction("requestNotifications") { () async throws -> Bool in
       try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
+    AsyncFunction("pushToken") { () async throws -> String in try await NotificationTapSubscriber.pushToken() }
   }
   private func hasEntitlement() async -> Bool {
     for await result in Transaction.currentEntitlements {

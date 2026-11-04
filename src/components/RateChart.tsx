@@ -8,7 +8,7 @@ import { fetchHistory, type RatePoint } from '../services/rates';
 import { Card, Label, Segmented, T, haptic, useSvgId, useTheme } from '../ui';
 
 type Range = '30' | '182' | '365';
-const ranges: { value: Range; title: string }[] = [{ value: '30', title: '1M' }, { value: '182', title: '6M' }, { value: '365', title: '1Y' }];
+const ranges: { value: Range; title: string; span: string }[] = [{ value: '30', title: '1M', span: '1 month' }, { value: '182', title: '6M', span: '6 months' }, { value: '365', title: '1Y', span: '1 year' }];
 const HEIGHT = 120;
 const figure = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 5 });
 
@@ -40,6 +40,12 @@ export function RateChart({ source, home }: { source: Currency; home: Currency }
   const first = points[0];
   const shown = index !== null ? points[index] : points[points.length - 1];
   const change = first && shown ? (shown.rate / first.rate - 1) * 100 : 0;
+  // Small rates read per 10, 100 or 1,000 units, matching the headline above the chart.
+  let unit = 1;
+  while (values.length && values[values.length - 1] * unit < 1 && unit < 1e6) unit *= 10;
+  const per = `${unit === 1 ? '' : `${figure.format(unit)} `}${source}`;
+  const scaled = (v: number) => figure.format(v * unit);
+  const percent = `${change >= 0 ? '+' : '\u2212'}${Math.abs(change).toFixed(2)}%`;
   const pick = (locationX: number) => {
     const next = Math.max(0, Math.min(points.length - 1, Math.round((locationX / width) * (points.length - 1))));
     if (next !== index) setIndex(next);
@@ -47,15 +53,16 @@ export function RateChart({ source, home }: { source: Currency; home: Currency }
   return <Card style={{ gap: 12 }}>
     <Label>Rate history</Label>
     {shown && first ? <View style={{ gap: 2 }}>
-      <T style={[s.subtitle, { fontVariant: ['tabular-nums'] }]}>{`1 ${source} = ${figure.format(shown.rate)} ${home}`}</T>
-      <T style={[s.small, { color: c.muted, fontVariant: ['tabular-nums'] }]}>{`${formatDay(shown.date)} \u00b7 ${change >= 0 ? '+' : '\u2212'}${Math.abs(change).toFixed(2)}% since ${formatDay(first.date)}`}</T>
+      {/* At rest: the change over the range. While scrubbing: that day's rate. */}
+      <T style={[s.subtitle, { fontVariant: ['tabular-nums'] }]}>{index !== null ? `${per} = ${scaled(shown.rate)} ${home}` : `${percent} in ${ranges.find(r => r.value === range)!.span}`}</T>
+      <T style={[s.small, { color: c.muted, fontVariant: ['tabular-nums'] }]}>{index !== null ? `${formatDay(shown.date)} \u00b7 ${percent} since ${formatDay(first.date)}` : `${home} per ${per}, ${formatDay(first.date)} to ${formatDay(shown.date)}`}</T>
     </View> : null}
     <View style={{ height: HEIGHT, opacity: data?.key === key ? 1 : 0.45 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => ready} onMoveShouldSetResponder={() => ready} onResponderTerminationRequest={() => false}
       onResponderGrant={e => { haptic('select'); pick(e.nativeEvent.locationX); }} onResponderMove={e => pick(e.nativeEvent.locationX)}
       onResponderRelease={() => setIndex(null)} onResponderTerminate={() => setIndex(null)}
       accessible accessibilityRole="image"
-      accessibilityLabel={ready ? `${source} to ${home} rate history. Low ${figure.format(min)}, high ${figure.format(max)}, latest ${figure.format(values[values.length - 1])}.` : 'Rate history'}>
+      accessibilityLabel={ready ? `${source} to ${home} rate history, ${home} per ${per}. Low ${scaled(min)}, high ${scaled(max)}, latest ${scaled(values[values.length - 1])}, ${percent}.` : 'Rate history'}>
       {ready ? <Animated.View key={data!.key} entering={FadeIn.duration(180)}>
         <Svg width={width} height={HEIGHT}>
           <Defs><LinearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
@@ -71,8 +78,8 @@ export function RateChart({ source, home }: { source: Currency; home: Currency }
       </Animated.View> : <T style={[s.small, { color: c.muted, textAlign: 'center', lineHeight: HEIGHT }]}>{failed ? 'History needs a connection.' : 'Loading history\u2026'}</T>}
     </View>
     {ready && <View style={s.row}>
-      <T style={[s.small, { color: c.muted, fontVariant: ['tabular-nums'] }]}>Low {figure.format(min)}</T>
-      <T style={[s.small, { color: c.muted, fontVariant: ['tabular-nums'] }]}>High {figure.format(max)}</T>
+      <T style={[s.small, { color: c.muted, fontVariant: ['tabular-nums'] }]}>Low {scaled(min)}</T>
+      <T style={[s.small, { color: c.muted, fontVariant: ['tabular-nums'] }]}>High {scaled(max)}</T>
     </View>}
     <Segmented options={ranges} value={range} onChange={setRange} />
   </Card>;

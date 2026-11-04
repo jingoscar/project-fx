@@ -30,7 +30,7 @@ const glyphs: ParticleShapeSpec[] = [
 ];
 const slides: { eyebrow: string; title: string; body: string; pro?: boolean }[] = [
   { eyebrow: 'Welcome to Pouchy', title: 'New places.\nFamiliar prices.', body: 'Your little travel buddy for prices abroad and every trip expense.' },
-  { eyebrow: 'Convert', title: 'The price on the tag,\nin your money.', body: 'Type it once and see it at the daily reference rate, with your card fee if you add one.' },
+  { eyebrow: 'Convert', title: 'The price on the tag,\nin your money.', body: 'Type it once and see it at the daily reference rate.' },
   { eyebrow: 'Trips', title: 'Every purchase,\nin one place.', body: 'Log as you go, set a budget, and always know what\u2019s left.' },
   { eyebrow: 'Passport', title: 'Watch your world\nfill in.', body: 'Every country you visit lights up on your map.', pro: true },
   { eyebrow: 'Widgets', title: 'Your rate, one\nglance away.', body: 'Put a saved rate or a trip on your Home Screen. One tap takes you straight in.' },

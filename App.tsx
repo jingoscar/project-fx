@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Pressable, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,11 +17,13 @@ import { TripEditScreen } from './src/screens/Trips';
 import { ExpenseScreen } from './src/screens/Expense';
 import { ProScreen, StoryScreen } from './src/screens/Premium';
 import { AutoLogScreen } from './src/screens/AutoLog';
+import { RatesScreen } from './src/screens/Rates';
 import { Intro } from './src/screens/Intro';
 import { Button, Glass, Icon, Page, T, fontFiles, useTheme } from './src/ui';
 import { alpha } from './src/tint';
 import { UserError, report, type IssueKind } from './src/errors';
 import { installGlobalErrorHandlers } from './src/globalErrors';
+import { refreshAlerts } from './src/services/alerts';
 import { translucentHeader } from './src/header';
 import { AppErrorBoundary } from './src/components/ErrorBoundary';
 import type { SFSymbol } from 'expo-symbols';
@@ -111,6 +113,12 @@ function AppContent() {
     const tapped = travelNative?.addListener('notificationOpened', takeTap);
     return () => { listener.remove(); tapped?.remove(); };
   }, []);
+  useEffect(() => {
+    const refresh = () => void refreshAlerts().catch(e => report(e, 'app'));
+    refresh();
+    const listener = AppState.addEventListener('change', status => { if (status === 'active') refresh(); });
+    return () => listener.remove();
+  }, []);
   async function handleLink() {
     if (!pendingUrl || !navigation.isReady() || !model.ready || !model.preferences.onboarded) return;
     const url = pendingUrl; setPendingUrl(null);
@@ -125,7 +133,7 @@ function AppContent() {
         return;
       }
       // Never let an incoming widget link discard an open expense form.
-      if (navigation.getCurrentRoute()?.name === 'ExpenseEdit') throw new UserError('Finish or cancel the expense draft, then tap the widget again.');
+      if (navigation.getCurrentRoute()?.name === 'ExpenseEdit') throw new UserError('Finish or cancel the expense draft, then tap the link again.');
       if (link.screen === 'everyday') {
         await model.updatePreferences({ ledger: 'everyday' });
         navigation.navigate('Main', { screen: 'Trip' });
@@ -134,7 +142,11 @@ function AppContent() {
       const trip = model.records.find(r => r.kind === 'trip' && r.id === link.trip && !r.deleted);
       if (trip) await model.updatePreferences({ activeTrip: trip.id });
       if (link.screen === 'trip' && trip) navigation.navigate('Main', { screen: 'Trip' });
-      else navigation.navigate('Main', { screen: 'Convert', params: { source: link.source ?? undefined, reset: Date.now() } });
+      // Rate alerts link a full pair: open its Rates page on top of whatever was showing.
+      else if (link.source && link.home) {
+        if ((navigation.getRootState()?.index ?? 0) > 0) navigation.dispatch(StackActions.popToTop());
+        navigation.dispatch(StackActions.push('Rates', { source: link.source, home: link.home }));
+      } else navigation.navigate('Main', { screen: 'Convert', params: { source: link.source ?? undefined, reset: Date.now() } });
       if (link.trip && !trip) model.setError(new UserError('That trip is unavailable on this device. The converter is still ready to use.'));
     });
   }
@@ -160,6 +172,7 @@ function AppContent() {
             <Stack.Screen name="Story" component={StoryScreen} options={{ title: 'Trip story' }} />
             <Stack.Screen name="Pro" component={ProScreen} options={({ navigation: nav }) => ({ title: 'Pro', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
             <Stack.Screen name="AutoLog" component={AutoLogScreen} options={{ title: 'Auto-log' }} />
+            <Stack.Screen name="Rates" component={RatesScreen} options={{ title: 'Rates' }} />
           </Stack.Navigator>
         </NavigationContainer>}
     {/* Clears the floating tab bar and its rate accessory. */}

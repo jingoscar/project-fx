@@ -17,6 +17,8 @@ type TravelNative = {
   clearInbox(ids: string[]): Promise<void>;
   setAutoLog(on: boolean): Promise<void>;
   requestNotifications(): Promise<boolean>;
+  // Hex APNs device token for rate alerts. Registering doesn't prompt; permission is asked separately.
+  pushToken(): Promise<string>;
   // The pouchy:// link from the last tapped Pouchy notification, cleared once read.
   takeNotificationLink(): string | null;
   addListener(event: 'entitlementChanged', listener: (event: { active: boolean }) => void): EventSubscription;

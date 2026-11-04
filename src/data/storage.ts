@@ -14,12 +14,19 @@ export async function readPrefix(prefix: string): Promise<Write[]> {
   const db = await database();
   return db.getAllAsync<Write>('SELECT key, value FROM entries WHERE substr(key, 1, ?) = ? ORDER BY key', prefix.length, prefix);
 }
-export async function writeAtomic(writes: Write[]) {
-  const db = await database();
-  await db.withExclusiveTransactionAsync(async tx => {
-    for (const { key, value } of writes) {
-      if (value === null) await tx.runAsync('DELETE FROM entries WHERE key=?', key);
-      else await tx.runAsync('INSERT INTO entries(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value);
-    }
+// Each exclusive transaction opens its own connection with no busy timeout, so overlapping writes
+// (a rate cached while preferences save) fail with "database is locked". Run them one at a time.
+let writing = Promise.resolve();
+export function writeAtomic(writes: Write[]) {
+  const result = writing.then(async () => {
+    const db = await database();
+    await db.withExclusiveTransactionAsync(async tx => {
+      for (const { key, value } of writes) {
+        if (value === null) await tx.runAsync('DELETE FROM entries WHERE key=?', key);
+        else await tx.runAsync('INSERT INTO entries(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value);
+      }
+    });
   });
+  writing = result.catch(() => undefined);
+  return result;
 }

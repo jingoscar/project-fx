@@ -2,7 +2,8 @@ import { createNavigationContainerRef, type NavigatorScreenParams } from '@react
 import type { Currency, Rate } from './domain';
 import type { CountryCode } from './data/world';
 
-export type Tabs = { Convert: { source?: Currency; reset?: number } | undefined; Trip: undefined; Passport: undefined; Settings: undefined };
+// manual: a rate set on Rates for this pair; null returns Convert to the provider rate.
+export type Tabs = { Convert: { source?: Currency; home?: Currency; reset?: number; manual?: string | null } | undefined; Trip: undefined; Passport: undefined; Settings: undefined };
 export type Routes = {
   Main: NavigatorScreenParams<Tabs>;
   TripEdit: { id?: string; countries?: CountryCode[] };
@@ -10,6 +11,7 @@ export type Routes = {
   Story: { tripId: string };
   Pro: { reason?: ProReason } | undefined;
   AutoLog: undefined;
+  Rates: { source: Currency; home: Currency; manual?: string };
 };
 export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi' | 'export';
 export const navigation = createNavigationContainerRef<Routes>();

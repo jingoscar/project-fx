@@ -1,16 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from 'npm:jose@6';
+import { serverKey } from '../_shared/serverKey.ts';
 
 const appleKeys = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
-// Projects expose the server key under the legacy name or the newer named-key variables.
-function serverKey() {
-  const legacy = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SECRET_KEY');
-  if (legacy) return legacy;
-  try {
-    const named = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>;
-    return named.default ?? Object.values(named)[0];
-  } catch { return undefined; }
-}
 Deno.serve(async request => {
   try {
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });

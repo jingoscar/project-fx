@@ -5,6 +5,9 @@ import { cachedRate, fetchRate } from './services/rates';
 import { report } from './errors';
 
 const CHECKING = 'Checking reference rate...';
+const FRESH = 'Daily reference. Not a live card quote.';
+// Every screen showing a pair picks up a rate another screen just fetched, so Rates' refresh also updates Convert.
+const fetched = new Set<(rate: Rate, date?: string) => void>();
 export function useRate(source: Currency, home: Currency, date?: string) {
   const [rate, setRate] = useState<Rate | null>(null);
   const [message, setMessage] = useState(CHECKING);
@@ -18,12 +21,13 @@ export function useRate(source: Currency, home: Currency, date?: string) {
       if (!active) return;
       setRate(cache);
       if (cache && Date.now() - Date.parse(cache.fetchedAt) < 3600000 && revision === 0) {
-        setMessage(cache.provider === 'Identity' ? 'Same currency. No conversion fee.' : 'Saved daily reference.');
+        setMessage(cache.provider === 'Identity' ? 'Same currency.' : 'Saved daily reference.');
         return;
       }
       try {
         const fresh = await fetchRate(source, home, date);
-        if (active) { setRate(fresh); setMessage('Daily reference. Not a live card quote.'); }
+        if (active) { setRate(fresh); setMessage(FRESH); }
+        fetched.forEach(listener => listener(fresh, date));
       } catch (e) {
         const issue = report(e, 'rates');
         if (active && issue) setMessage(cache ? `${issue.title}. Using your saved rate from ${cache.date}.` : `${issue.title}. Enter a rate by hand to keep going.`);
@@ -34,6 +38,13 @@ export function useRate(source: Currency, home: Currency, date?: string) {
     });
     return () => { active = false; };
   }, [source, home, date, revision]);
+  useEffect(() => {
+    const listener = (fresh: Rate, day?: string) => {
+      if (fresh.source === source && fresh.home === home && day === date) { setRate(fresh); setMessage(FRESH); }
+    };
+    fetched.add(listener);
+    return () => { fetched.delete(listener); };
+  }, [source, home, date]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', status => { if (status === 'active') refresh(); });
     return () => listener.remove();

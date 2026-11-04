@@ -14,7 +14,7 @@ export const devPro = __DEV__ && process.env.EXPO_PUBLIC_DEV_PRO === '1';
 async function withRate(expense: Expense, home: Currency): Promise<Expense> {
   const day = expense.date === localDate() ? undefined : expense.date;
   const rate = await fetchRate(expense.currency, home, day).catch(e => { report(e, 'rates'); return cachedRate(expense.currency, home, day); });
-  return rate ? { ...expense, rate, homeAmount: convert(expense.amount, expense.currency, home, rate, expense.fee) } : expense;
+  return rate ? { ...expense, rate, fee: '0', homeAmount: convert(expense.amount, expense.currency, home, rate) } : expense;
 }
 function useModel() {
   const [namespace, setNamespace] = useState('guest');
