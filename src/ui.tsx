@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme,
-  type ColorValue, type NativeScrollEvent, type NativeSyntheticEvent, type PressableProps, type StyleProp, type SwitchProps, type TextProps, type TextInputProps, type ViewProps, type ViewStyle } from 'react-native';
+  type ColorValue, type PressableProps, type StyleProp, type SwitchProps, type TextProps, type TextInputProps, type ViewProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SafeAreaView as ScreenSafeAreaView } from 'react-native-screens/experimental';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -9,8 +9,7 @@ import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
 import { HeaderHeightContext, HeaderShownContext } from '@react-navigation/elements';
-import { NavigationContext } from '@react-navigation/native';
-import type { Expense } from './domain';
+import type { Expense, Trend } from './domain';
 import { ELECTRIC, alpha, shade } from './tint';
 
 export { ELECTRIC } from './tint';
@@ -94,6 +93,15 @@ export function Icon({ name, size = 20, color, fallback }: { name: SFSymbol; siz
   const { c } = useTheme();
   if (Platform.OS !== 'ios') return fallback ? <Text style={{ fontSize: size, lineHeight: size * 1.2, color: color ?? c.ink }}>{fallback}</Text> : null;
   return <SymbolView name={name} size={size} tintColor={color ?? c.ink} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />;
+}
+// Green up, red down, grey dash when there's nothing to compare. Shapes differ too, so colour is never the only signal.
+// Callers put trendLabel() in their accessibility label; the mark itself is hidden from screen readers.
+export function TrendMark({ trend, size = 9 }: { trend: Trend | null; size?: number }) {
+  const { c } = useTheme();
+  const up = trend?.direction === 'up';
+  const down = trend?.direction === 'down';
+  return <Icon name={up ? 'arrowtriangle.up.fill' : down ? 'arrowtriangle.down.fill' : 'minus'} size={size}
+    color={up ? c.success : down ? c.danger : c.muted} fallback={up ? '\u25b2' : down ? '\u25bc' : '\u2013'} />;
 }
 export function Badge({ icon, color }: { icon: SFSymbol; color?: ColorValue }) {
   const { c, s } = useTheme();
@@ -261,41 +269,19 @@ export function Page({ children, compact = false, scrollEnabled = true, tint, fi
   // Modals inherit the screen's header context, so ignore it inside a sheet.
   const underHeader = useContext(HeaderShownContext) && Platform.OS === 'ios' && !inSheet;
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
-  const navigation = useContext(NavigationContext);
-  const scroller = useRef<ScrollView>(null);
-  // Null until the page first scrolls: an untouched page is at its true top, which under the header is negative, not 0.
-  const offset = useRef<number | null>(null);
-  const top = useRef(0);
-  // True top of the content: under a translucent native header that's -header height, not 0.
-  top.current = underHeader ? -headerHeight : 0;
-  const tabRoot = !inSheet && !fixed && navigation?.getState()?.type === 'tab';
-  useEffect(() => {
-    if (!tabRoot || !navigation) return;
-    const toTop = (animated: boolean) => scroller.current?.scrollTo({ y: top.current, animated });
-    // React Native re-attaches a tab's ScrollView and clamps its saved offset to the raw inset (0), which lands
-    // the page a header-height down. Put pages left at the top back at the true top; scrolled pages keep their place.
-    let wasAtTop = true;
-    const subs = [
-      navigation.addListener('tabPress' as never, () => { if (navigation.isFocused()) toTop(true); }),
-      navigation.addListener('blur', () => { wasAtTop = offset.current === null || offset.current <= top.current + 4; }),
-      navigation.addListener('focus', () => { if (wasAtTop) requestAnimationFrame(() => toTop(false)); }),
-      navigation.addListener('transitionEnd' as never, () => { if (wasAtTop && navigation.isFocused()) toTop(false); }),
-    ];
-    return () => subs.forEach(unsubscribe => unsubscribe());
-  }, [tabRoot, navigation]);
   // iOS walks each first child to find the ScrollView that collapses large titles and drives the frosted scroll edge,
   // so on native the ScrollView must be the page's only child: the grey gradient is the root view's own background.
   // (Fabric mounts children in zIndex order, so a sibling backdrop would be found first and break the header.)
   const native = Platform.OS !== 'web';
-  // The throttled onScroll can skip the last position of a fling, so the drag and momentum ends record it too.
-  const track = tabRoot ? (e: NativeSyntheticEvent<NativeScrollEvent>) => { offset.current = e.nativeEvent.contentOffset.y; } : undefined;
   const stops = tint ? [`${alpha(tint, dark ? 0.3 : 0.14)} 0%`, `${c.backdrop[0]} 36%`, `${c.backdrop[1]} 70%`, `${c.backdrop[2]} 100%`] : c.backdrop;
   return <View style={inSheet ? { flex: 1 } : { flex: 1, backgroundColor: c.bg, experimental_backgroundImage: native ? `linear-gradient(to bottom, ${stops.join(', ')})` : undefined }}>
     {!native && !inSheet && <Backdrop />}
     {/* Insets come from the screen itself, so they include the native tab bar, not just the home indicator. */}
     {fixed ? <ScreenSafeAreaView edges={{ bottom: true }} style={[s.page, compact && s.compact, { flex: 1 }, underHeader && { paddingTop: headerHeight + 6 }]}>{children}</ScreenSafeAreaView>
-      : <ScrollView ref={scroller} style={{ flex: 1 }} scrollEnabled={scrollEnabled}
-        onScroll={track} onScrollEndDrag={track} onMomentumScrollEnd={track} scrollEventThrottle={tabRoot ? 32 : undefined} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+      // React Native turns on inset adjustment after creating the ScrollView, at offset 0. iOS 27 no longer moves it to
+      // the new top, so pages opened a header-height down. Start at the true top (-header height) explicitly.
+      : <ScrollView style={{ flex: 1 }} scrollEnabled={scrollEnabled} contentOffset={underHeader ? { x: 0, y: -headerHeight } : undefined}
+        contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         contentContainerStyle={[s.page, compact && s.compact, underHeader && { paddingTop: 6 }, inSheet && { paddingTop: 0 }]}>{children}</ScrollView>}
   </View>;
 }

@@ -16,10 +16,17 @@ describe('widget snapshot', () => {
   it('offers the converter currency and favourites, never the home currency', () => {
     expect(widgetSources('JPY', 'SGD', ['SGD', 'JPY', 'EUR'])).toEqual(['JPY', 'EUR']);
   });
+  it('passes the previous published rate only when it is older than the saved one', () => {
+    const snapshot = (before: Rate) => widgetSnapshot({ records: [], preferences: prefsSchema.parse({}), pro: false, source: 'JPY', home: 'SGD',
+      rates: [rate], previous: [before], today: '2026-10-07' }).pairs[0].previous;
+    expect(snapshot({ ...rate, value: '0.0088', date: '2026-10-06' })).toBe('0.0088');
+    expect(snapshot({ ...rate, value: '0.0088', date: '2026-10-07' })).toBeNull();
+    expect(snapshot({ ...rate, home: 'USD', value: '0.0088', date: '2026-10-06' })).toBeNull();
+  });
   it('carries saved rates and colours each pair by the trip that uses it', () => {
     expect(build(false).pairs).toEqual([
-      { source: 'JPY', home: 'SGD', value: '0.0089', date: '2026-10-07', tint: tripTint(trip) },
-      { source: 'EUR', home: 'SGD', value: null, date: null, tint: tripTint(later) },
+      { source: 'JPY', home: 'SGD', value: '0.0089', date: '2026-10-07', previous: null, tint: tripTint(trip) },
+      { source: 'EUR', home: 'SGD', value: null, date: null, previous: null, tint: tripTint(later) },
     ]);
   });
   it('lists active trips first with their status and spend', () => {

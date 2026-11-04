@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { StackActions, useFocusEffect, type RouteProp } from '@react-navigation/native';
-import { boardRate, firstAlert, formatDay, localDate, rateSchema, separator, type Currency } from '../domain';
+import { boardRate, firstAlert, formatDay, localDate, rateSchema, separator, trendLabel, type Currency } from '../domain';
 import { useModelContext } from '../model';
 import { inputMessage, report } from '../errors';
-import { useRate } from '../hooks';
+import { useRate, useTrend } from '../hooks';
 import { navigation, type Routes } from '../navigation';
 import { alertsAvailable, alertFor, listAlerts, setAlert, type AlertFrequency } from '../services/alerts';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { RateChart } from '../components/RateChart';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { Badge, Button, Card, Field, Group, Icon, Label, ListRow, Page, Press, Sheet, T, Title, haptic, useTheme } from '../ui';
+import { Badge, Button, Card, Field, Group, Icon, Label, ListRow, Page, Press, Sheet, T, Title, TrendMark, haptic, useTheme } from '../ui';
 
 const frequencies: { value: AlertFrequency; title: string; detail: string }[] = [
   { value: 'daily', title: 'Daily', detail: 'Around 9:00 whenever there\u2019s a new reference rate. None after weekends or holidays.' },
@@ -32,6 +32,7 @@ export function RatesScreen({ route }: { route: RouteProp<Routes, 'Rates'> }) {
   const [revision, setRevision] = useState(0);
   const same = source === home;
   const quote = rate && !same ? boardRate(rate.value) : null;
+  const trend = useTrend(rate);
   const manualActive = !!route.params.manual && route.params.source === source && route.params.home === home;
   useEffect(() => {
     if (!alertsAvailable) return;
@@ -77,9 +78,13 @@ export function RatesScreen({ route }: { route: RouteProp<Routes, 'Rates'> }) {
         </Press>
         <CurrencyPicker inline label="To" value={home} onChange={setHome} />
       </View>
-      <T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, { fontSize: 32, lineHeight: 40 }]}>
-        {same ? `${home} to ${home}` : quote ? `${quote.unit} ${source} = ${quote.value} ${home}` : '\u2014'}
-      </T>
+      <View style={[s.row, { justifyContent: 'flex-start', gap: 8 }]} accessible
+        accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}. ${trendLabel(trend)}` : undefined}>
+        <T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, { flexShrink: 1, fontSize: 32, lineHeight: 40 }]}>
+          {same ? `${home} to ${home}` : quote ? `${quote.unit} ${source} = ${quote.value} ${home}` : '\u2014'}
+        </T>
+        {quote && <TrendMark trend={trend} size={14} />}
+      </View>
       <T style={s.muted}>{same ? 'Choose two different currencies to see a rate.' : rate && !loading ? `${rate.provider} reference for ${formatDay(rate.date)}` : message}</T>
     </Card>
     {!same && <RateChart source={source} home={home} />}

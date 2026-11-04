@@ -1,4 +1,4 @@
-import { categoryTotals, currencyCountry, currencyFlags, dateFromISO, formatDay, localDate, major, money, pace, total, tripCountries, tripCurrencies, tripDays, tripStage,
+import { categoryTotals, currencyCountry, currencyFlags, dateFromISO, formatDay, localDate, major, money, pace, rateTrend, total, tripCountries, tripCurrencies, tripDays, tripStage,
   type Currency, type Expense, type Preferences, type Rate, type RecordData, type Trip } from './domain';
 import { countryTint, tripTint } from './tint';
 import Decimal from 'decimal.js';
@@ -18,8 +18,10 @@ function tripStatus(trip: Trip, today: string) {
   return until === 1 ? 'Starts tomorrow' : `Starts in ${until} days`;
 }
 // "Hide trip spend" keeps trips on the widget but drops every amount.
-export function widgetSnapshot({ records, preferences, pro, source, home, rates, today = localDate(), now = new Date() }: {
-  records: RecordData[]; preferences: Preferences; pro: boolean; source: Currency; home: Currency; rates: (Rate | null)[]; today?: string; now?: Date;
+export function widgetSnapshot({ records, preferences, pro, source, home, rates, previous = [], today = localDate(), now = new Date() }: {
+  records: RecordData[]; preferences: Preferences; pro: boolean; source: Currency; home: Currency; rates: (Rate | null)[];
+  /** Previous published rates, for the widget's up/down mark when it can't fetch them itself. */
+  previous?: (Rate | null)[]; today?: string; now?: Date;
 }) {
   const trips = records.filter((r): r is Trip => r.kind === 'trip' && !r.deleted)
     .sort((a, b) => stageOrder[tripStage(a, today)] - stageOrder[tripStage(b, today)] || b.start.localeCompare(a.start)).slice(0, 20);
@@ -42,8 +44,9 @@ export function widgetSnapshot({ records, preferences, pro, source, home, rates,
     version: 2, source, home, tripId: preferences.activeTrip ?? '', pro, updatedAt: now.toISOString(), flags: currencyFlags,
     everyday: { home, days },
     pairs: widgetSources(source, home, preferences.favorites).map(code => {
-      const rate = rates.find(r => r?.source === code && r.home === home);
-      return { source: code, home, value: rate?.value ?? null, date: rate?.date ?? null, tint: tintFor(code) };
+      const rate = rates.find(r => r?.source === code && r.home === home) ?? null;
+      const before = previous.find(r => r?.source === code && r.home === home) ?? null;
+      return { source: code, home, value: rate?.value ?? null, date: rate?.date ?? null, previous: rateTrend(rate, before) ? before!.value : null, tint: tintFor(code) };
     }),
     trips: trips.map(trip => {
       const expenses = records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === trip.id);

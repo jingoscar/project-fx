@@ -295,6 +295,25 @@ export function csv(ledger: Pick<Trip, 'home'>, expenses: Expense[]) {
     }),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
+// Asking the provider for the day before an observation returns the previous published rate (Friday's on a Monday).
+export function dayBefore(date: string) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+}
+export type Trend = { direction: 'up' | 'down' | 'flat'; percent: string };
+// Latest reference rate against the previous published one. Null when there is nothing fair to compare: a rate you
+// typed in, the same currency, or a "previous" rate that isn't older.
+export function rateTrend(latest: Rate | null, previous: Rate | null): Trend | null {
+  if (!latest || !previous || latest.provider === 'Manual' || latest.provider === 'Identity') return null;
+  if (previous.source !== latest.source || previous.home !== latest.home || previous.date >= latest.date) return null;
+  const change = new Decimal(latest.value).div(previous.value).sub(1).mul(100);
+  return { direction: change.gt(0) ? 'up' : change.lt(0) ? 'down' : 'flat', percent: change.abs().toFixed(2) };
+}
+// The arrow alone carries no words, so screen readers get the direction and size of the change.
+export function trendLabel(trend: Trend | null) {
+  if (!trend) return 'No earlier rate to compare';
+  if (trend.direction === 'flat') return 'Unchanged since the previous rate';
+  return `${trend.direction === 'up' ? 'Up' : 'Down'} ${trend.percent === '0.00' ? 'less than 0.01' : trend.percent}% since the previous rate`;
+}
 export type AlertFrequency = 'daily' | 'weekly';
 // When the first alert should arrive, mirroring claim_rate_alerts: the hourly run at :05 sends 9:00 to 11:59 local, and a
 // sign-up from noon counts as already sent today. Weekly ones go out on Mondays.

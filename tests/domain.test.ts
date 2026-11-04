@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amount, boardRate, firstAlert, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
+import { amount, boardRate, dayBefore, firstAlert, rateTrend, trendLabel, canCreateTrip, convert, convertBack, csv, finishDate, pace, rateText, tripCount, dateSchema, digits, money, mrz, mrzCheck, parseAmount, parseLink, rateAge, total, tripCountries, tripCurrencies, tripDays, tripSchema, tripStage, type Expense, type Rate, type Trip } from '../src/domain';
 
 const rate: Rate = { source: 'JPY', home: 'SGD', value: '0.009', date: '2026-10-12', fetchedAt: '2026-10-12T00:00:00.000Z', provider: 'Frankfurter' };
 const trip: Trip = { kind: 'trip', id: '11111111-1111-4111-8111-111111111111', name: 'Japan', home: 'SGD', source: 'JPY', budget: null, start: '2026-10-05', end: '2026-10-12', completed: false, deleted: false, revision: 1, currencies: [], countries: [], budgets: {} };
@@ -195,5 +195,20 @@ describe('board rates', () => {
     expect(firstAlert('weekly', at(1, 15))).toBe('next Monday around 9:00');
     expect(firstAlert('weekly', at(3, 8))).toBe('Monday around 9:00');
     expect(firstAlert('weekly', at(0, 20))).toBe('tomorrow around 9:00');
+  });
+  it('compares the latest rate with the previous published one', () => {
+    const at = (value: string, date: string, provider: Rate['provider'] = 'Frankfurter'): Rate => ({ source: 'JPY', home: 'SGD', value, date, provider, fetchedAt: '2026-11-04T00:00:00.000Z' });
+    expect(dayBefore('2026-11-02')).toBe('2026-11-01');
+    expect(dayBefore('2026-03-01')).toBe('2026-02-28');
+    expect(rateTrend(at('0.0082', '2026-11-03'), at('0.0081', '2026-10-31'))).toEqual({ direction: 'up', percent: '1.23' });
+    expect(rateTrend(at('0.0080', '2026-11-03'), at('0.0081', '2026-11-02'))?.direction).toBe('down');
+    expect(rateTrend(at('0.0081', '2026-11-03'), at('0.0081', '2026-11-02'))).toEqual({ direction: 'flat', percent: '0.00' });
+    expect(rateTrend(at('0.0082', '2026-11-03', 'Manual'), at('0.0081', '2026-11-02'))).toBeNull();
+    expect(rateTrend(at('0.0082', '2026-11-03'), at('0.0081', '2026-11-03'))).toBeNull();
+    expect(rateTrend(at('0.0082', '2026-11-03'), { ...at('0.0081', '2026-11-02'), home: 'USD' })).toBeNull();
+    expect(rateTrend(at('0.0082', '2026-11-03'), null)).toBeNull();
+    expect(trendLabel({ direction: 'up', percent: '1.23' })).toBe('Up 1.23% since the previous rate');
+    expect(trendLabel({ direction: 'down', percent: '0.00' })).toBe('Down less than 0.01% since the previous rate');
+    expect(trendLabel(null)).toBe('No earlier rate to compare');
   });
 });

@@ -16,12 +16,11 @@ const guides = {
     'Tap Amount, choose Shortcut Input above the keyboard, tap that token and pick Amount. Do the same for Merchant, picking Merchant. Tap Done.',
   ],
   ios27: [
-    'Open Shortcuts and tap + at the bottom of your shortcuts.',
+    'Open Shortcuts and tap + at the bottom of All Shortcuts.',
     'A new shortcut asks what you want it to do. Tap Edit to build it yourself.',
-    'Add the trigger: tap Automation and choose Wallet (search for it if needed). Under When I tap, choose the Apple Pay cards to log.',
-    'In the search field at the bottom, search for Log Expense and pick the one from Pouchy.',
-    'The action reads \u201CLog Amount at Merchant in Pouchy\u201D. Tap Amount, choose Shortcut Input above the keyboard, tap that token and pick Amount. Do the same for Merchant, picking Merchant.',
-    'Tap the info button in the bottom panel. Tap Privacy and turn on Allow Running When Locked, so it runs without asking.',
+    'Add the trigger: search for Notification and pick the one under Automation, \u201CWhen I receive a notification from\u201D.',
+    'Tap the app in the trigger and choose Wallet. Keep Automation on so it runs by itself, and turn Notify off.',
+    'In the search field at the bottom, search for Log Expense and pick the one from Pouchy. Tap Amount and choose Body, then tap Merchant and choose Subtitle. It reads \u201CLog Body at Subtitle in Pouchy\u201D.',
   ],
 };
 const versions = [{ value: 'ios26', title: 'iOS 17 to 26' }, { value: 'ios27', title: 'iOS 27' }] as const;
@@ -74,8 +73,8 @@ export function AutoLogScreen() {
         </View>;
       })}
     </Card>
-    <T style={s.muted}>{version === 'ios26' ? 'Screens from iOS 26. Your cards show under When I tap.' : 'iOS 27 screens are simplified.'} Whichever version you have, what matters is that the automation runs without asking.</T>
+    <T style={s.muted}>{version === 'ios26' ? 'Screens from iOS 26. Your cards show under When I tap.' : 'Screens from iOS 27.'} Whichever version you have, what matters is that the automation runs without asking.</T>
     <Button title="Open Shortcuts" icon="arrow.up.forward.app" onPress={() => void model.attempt(() => Linking.openURL('shortcuts://'))} />
-    <T style={s.muted}>Only Apple Pay purchases on the cards you chose are caught. New purchases get an Auto tag. Pouchy uses the category you last picked for that merchant, or Other, and flags lookalikes as possible duplicates. Nothing is deleted for you.</T>
+    <T style={s.muted}>{version === 'ios26' ? 'Only Apple Pay purchases on the cards you chose are caught.' : 'Purchases are read from Wallet\u2019s notifications, so keep them on for Wallet.'} New purchases get an Auto tag. Pouchy uses the category you last picked for that merchant, or Other, and flags lookalikes as possible duplicates. Nothing is deleted for you.</T>
   </Page>;
 }

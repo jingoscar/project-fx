@@ -3,14 +3,14 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions
 import type { RouteProp } from '@react-navigation/native';
 import Animated, { Easing, FadeIn, FadeInDown, FadeInUp, FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Decimal from 'decimal.js';
-import { amount as digitsOnly, boardRate, currencyCodes, currencyNames, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
+import { amount as digitsOnly, boardRate, currencyCodes, dayBefore, currencyNames, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, trendLabel, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
 import { useModelContext } from '../model';
 import { inputMessage, report } from '../errors';
-import { useRate } from '../hooks';
+import { useRate, useTrend } from '../hooks';
 import { cachedRate } from '../services/rates';
 import { widgetSnapshot, widgetSources } from '../widget';
 import { navigation, type Tabs } from '../navigation';
-import { Card, EASE_OUT, Group, Icon, Page, Press, ProTag, Sheet, T, Title, fonts, haptic, useTheme } from '../ui';
+import { Card, EASE_OUT, Group, Icon, Page, Press, ProTag, Sheet, T, Title, TrendMark, fonts, haptic, useTheme } from '../ui';
 import { tripTint } from '../tint';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
@@ -42,6 +42,7 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   const to = swapped ? source : target;
   const { rate: reference, message } = useRate(source, target);
   const rate = manual?.source === source && manual.home === target ? manual : reference;
+  const trend = useTrend(rate);
   const reduced = useReducedMotion();
   const nudge = useSharedValue(0);
   const nudgeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: nudge.value }] }));
@@ -89,11 +90,17 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
     if (!travelNative) return;
     const native = travelNative;
     let active = true;
-    Promise.all(widgetSources(model.preferences.source ?? homeDefault, homeDefault, model.preferences.favorites).map(code => cachedRate(code, homeDefault)))
-      .then(rates => active ? native.writeWidget(JSON.stringify(widgetSnapshot({ records: model.records, preferences: model.preferences, pro: model.pro, source: model.preferences.source ?? homeDefault, home: homeDefault, rates }))) : undefined)
+    const codes = widgetSources(model.preferences.source ?? homeDefault, homeDefault, model.preferences.favorites);
+    // Saved rates only: the widget fetches fresh ones itself, and these keep its up/down mark when it's offline.
+    Promise.all(codes.map(async code => {
+      const rate = await cachedRate(code, homeDefault);
+      return [rate, rate ? await cachedRate(code, homeDefault, dayBefore(rate.date)) : null] as const;
+    }))
+      .then(found => active ? native.writeWidget(JSON.stringify(widgetSnapshot({ records: model.records, preferences: model.preferences, pro: model.pro,
+        source: model.preferences.source ?? homeDefault, home: homeDefault, rates: found.map(([rate]) => rate), previous: found.map(([, before]) => before) }))) : undefined)
       .catch(e => report(e, 'app'));
     return () => { active = false; };
-  }, [reference, homeDefault, model.records, model.preferences, model.pro]);
+  }, [reference, trend?.direction, homeDefault, model.records, model.preferences, model.pro]);
   function pickSource(code: Currency) {
     setSource(code); setChosen(true); setManual(null);
     void model.attempt(() => model.updatePreferences({ source: code }));
@@ -147,10 +154,10 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
       </Animated.View>
       <View style={[styles.row, { paddingTop: 0, paddingBottom: 14, minHeight: 44 }]}>
         <Pressable style={{ flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'flex-start' }} disabled={!chosen}
-          accessibilityRole={chosen ? 'button' : 'text'} accessibilityLabel={rateLine} accessibilityHint={chosen ? 'Opens rate history and alerts' : undefined}
+          accessibilityRole={chosen ? 'button' : 'text'} accessibilityLabel={chosen && !sameCurrency && rate ? `${rateLine}. ${trendLabel(trend)}` : rateLine} accessibilityHint={chosen ? 'Opens rate history and alerts' : undefined}
           onPress={() => { haptic('select'); navigation.navigate('Rates', { source, home: target, manual: manual && rate === manual ? manual.value : undefined }); }}>
           {({ pressed }) => chosen ? <View style={[styles.rates, { backgroundColor: c.fill, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
-            <Icon name="chart.line.uptrend.xyaxis" size={13} color={c.accent} fallback={'\u2197'} />
+            {!sameCurrency && rate && <TrendMark trend={trend} />}
             <T numberOfLines={2} style={[s.small, { flexShrink: 1, color: c.ink, fontWeight: '500' }]}>{rateLine}</T>
             <Icon name="chevron.right" size={11} color={c.muted} fallback={'\u203a'} />
           </View> : <T numberOfLines={2} style={[s.small, { color: c.muted }]}>{rateLine}</T>}
@@ -229,15 +236,16 @@ function FavouriteRates({ to, from, tint, onPick }: { to: Currency; from: Curren
 function FavouriteRate({ source, home, active, tint, onPress, onLongPress }: { source: Currency; home: Currency; active: boolean; tint: string; onPress: () => void; onLongPress: () => void }) {
   const { c } = useTheme();
   const { rate } = useRate(source, home);
+  const trend = useTrend(rate);
   const quote = rate ? boardRate(rate.value) : null;
   return <Press accessibilityRole="button" accessibilityState={{ selected: active }}
-    accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}` : `${source} to ${home}, rate unavailable`}
+    accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}. ${trendLabel(trend)}` : `${source} to ${home}, rate unavailable`}
     accessibilityHint={`Converts from ${source}`} onPress={onPress} onLongPress={onLongPress}
     accessibilityActions={[{ name: 'longpress', label: 'Rate history and alerts' }]} onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'longpress') onLongPress(); }}>
     <View style={[styles.tile, { backgroundColor: c.surface, borderColor: active ? tint : c.line }]}>
       <Flag code={source} size={26} />
       <View>
-        <T style={[styles.tileLabel, { color: c.muted }]}>{quote?.unit ?? 1} {source}</T>
+        <View style={styles.tileTop}><T style={[styles.tileLabel, { color: c.muted }]}>{quote?.unit ?? 1} {source}</T>{quote && <TrendMark trend={trend} size={8} />}</View>
         <T style={styles.tileValue}>{quote?.value ?? '\u2014'}<T style={[styles.tileLabel, { color: c.muted }]}> {home}</T></T>
       </View>
     </View>
@@ -273,6 +281,7 @@ const styles = StyleSheet.create({
   board: { height: 56 },
   tile: { height: 56, borderRadius: 18, borderCurve: 'continuous', borderWidth: 1, paddingLeft: 10, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   edit: { width: 48, paddingLeft: 0, paddingRight: 0, justifyContent: 'center' },
+  tileTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   tileLabel: { fontSize: 11, lineHeight: 14, fontWeight: '500', fontVariant: ['tabular-nums'] },
   tileValue: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 21, letterSpacing: -0.3, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10 },

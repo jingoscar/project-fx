@@ -13,6 +13,7 @@ struct SavedPair: Decodable {
   let home: String
   let value: String?
   let date: String?
+  let previous: String?
   let tint: String?
 }
 struct TripCard: Decodable {
@@ -122,6 +123,12 @@ struct TripIntent: WidgetConfigurationIntent {
 struct Quote {
   let value: Double
   let date: String
+  var previous: Double? = nil
+  // Market convention, like the app: up when the latest rate is above the previous published one.
+  var trend: Int? {
+    guard let previous, !date.isEmpty else { return nil }
+    return value > previous ? 1 : value < previous ? -1 : 0
+  }
 }
 struct RateInfo {
   let source: String
@@ -146,9 +153,9 @@ private struct RateResponse: Decodable {
   let rate: Double
 }
 // The same daily reference the app uses, so the widget stays current without opening the app.
-private func fetchQuote(_ source: String, _ home: String) async -> Quote? {
+private func fetchQuote(_ source: String, _ home: String, on date: String? = nil) async -> Quote? {
   if source == home { return Quote(value: 1, date: "") }
-  guard let url = URL(string: "https://api.frankfurter.dev/v2/rate/\(source)/\(home)"),
+  guard let url = URL(string: "https://api.frankfurter.dev/v2/rate/\(source)/\(home)\(date.map { "?date=\($0)" } ?? "")"),
         let result = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
         (result.1 as? HTTPURLResponse)?.statusCode == 200,
         let body = try? JSONDecoder().decode(RateResponse.self, from: result.0),
@@ -165,9 +172,17 @@ private func makeEntry(pair: PairEntity?, trip: TripEntity?, online: Bool) async
   let source = pair?.source ?? snapshot.source
   let home = pair?.home ?? snapshot.home
   let saved = snapshot.pairs.first { $0.source == source && $0.home == home }
-  let savedQuote = saved?.value.flatMap { Double($0) }.map { Quote(value: $0, date: saved?.date ?? "") }
+  let savedQuote = saved?.value.flatMap { Double($0) }.map { Quote(value: $0, date: saved?.date ?? "", previous: saved?.previous.flatMap { Double($0) }) }
   var quote = savedQuote ?? (source == home ? Quote(value: 1, date: "") : nil)
-  if online, let fresh = await fetchQuote(source, home) { quote = fresh }
+  if online, var fresh = await fetchQuote(source, home) {
+    // The day before the latest observation returns the previous published rate (Friday's on a Monday).
+    if let day = dayBefore(fresh.date), let before = await fetchQuote(source, home, on: day), before.date < fresh.date {
+      fresh.previous = before.value
+    } else if savedQuote?.date == fresh.date {
+      fresh.previous = savedQuote?.previous
+    }
+    quote = fresh
+  }
   let card = snapshot.trips.first { $0.id == (trip?.id ?? snapshot.tripId) }
   let flags = [source, home].compactMap { snapshot.flags?[$0] }
   return Entry(load: .ready, pro: snapshot.pro, rate: RateInfo(source: source, home: home, tint: saved?.tint, quote: quote, flags: flags), trip: card)
@@ -302,6 +317,28 @@ private func money(_ value: Double, _ code: String) -> String {
   let digits = ["JPY", "KRW", "VND"].contains(code) ? 0 : ["KWD", "BHD"].contains(code) ? 3 : 2
   return "\(code) \(value.formatted(.number.precision(.fractionLength(digits))))"
 }
+private func dayBefore(_ date: String) -> String? {
+  guard let day = try? Date("\(date)T12:00:00Z", strategy: .iso8601) else { return nil }
+  return day.addingTimeInterval(-86400).formatted(.iso8601.year().month().day())
+}
+private func trendSymbol(_ trend: Int?) -> String {
+  trend == 1 ? "arrowtriangle.up.fill" : trend == -1 ? "arrowtriangle.down.fill" : "minus"
+}
+private func trendLabel(_ trend: Int?) -> String {
+  trend == 1 ? "Up since the previous rate" : trend == -1 ? "Down since the previous rate" : trend == 0 ? "Unchanged since the previous rate" : "No earlier rate to compare"
+}
+// Green up, red down, grey dash. A white disc keeps the colours readable on any trip tint.
+private struct TrendMark: View {
+  let trend: Int?
+  var body: some View {
+    Image(systemName: trendSymbol(trend))
+      .font(.system(size: 8, weight: .bold))
+      .foregroundStyle(trend == 1 ? Color.green : trend == -1 ? Color.red : Color.gray)
+      .frame(width: 16, height: 16)
+      .background(Circle().fill(.white.opacity(0.92)))
+      .accessibilityLabel(trendLabel(trend))
+  }
+}
 private func referenceDay(_ date: String) -> String {
   guard let day = try? Date("\(date)T12:00:00Z", strategy: .iso8601) else { return date }
   return day.formatted(.dateTime.day().month(.abbreviated))
@@ -326,9 +363,12 @@ private struct RateBlock: View {
         if let quote = rate.quote {
           let base = unit(for: quote.value)
           Text("\(base.formatted()) \(rate.source) =").font(poppins("Regular", 11)).foregroundStyle(.white.opacity(0.85))
-          Text(money(base * quote.value, rate.home))
-            .font(poppins("SemiBold", compact ? 20 : 24)).foregroundStyle(.white).minimumScaleFactor(0.5).lineLimit(1)
-            .contentTransition(.numericText(value: quote.value))
+          HStack(spacing: 6) {
+            Text(money(base * quote.value, rate.home))
+              .font(poppins("SemiBold", compact ? 20 : 24)).foregroundStyle(.white).minimumScaleFactor(0.5).lineLimit(1)
+              .contentTransition(.numericText(value: quote.value))
+            if rate.source != rate.home { TrendMark(trend: quote.trend) }
+          }
           Label(quote.date.isEmpty ? "Same currency" : referenceDay(quote.date), systemImage: "clock")
             .font(poppins("Regular", 10)).foregroundStyle(.white.opacity(0.75)).labelStyle(.titleAndIcon)
         } else {
@@ -438,10 +478,14 @@ struct RateView: View {
     } else if let rate = entry.rate {
       switch family {
       case .accessoryInline:
-        Label(inline(rate), systemImage: "arrow.left.arrow.right")
+        // Lock Screen widgets are monochrome, so the arrow's shape carries the direction.
+        Label(inline(rate), systemImage: hasTrend(rate) ? trendSymbol(rate.quote?.trend) : "arrow.left.arrow.right")
       case .accessoryRectangular:
         VStack(alignment: .leading, spacing: 1) {
-          Text(inline(rate)).font(poppins("SemiBold", 15)).minimumScaleFactor(0.6).lineLimit(1).widgetAccentable()
+          HStack(spacing: 5) {
+            Text(inline(rate)).font(poppins("SemiBold", 15)).minimumScaleFactor(0.6).lineLimit(1).widgetAccentable()
+            if hasTrend(rate) { Image(systemName: trendSymbol(rate.quote?.trend)).font(.system(size: 9, weight: .bold)).accessibilityLabel(trendLabel(rate.quote?.trend)) }
+          }
           if let trip = entry.trip {
             Text(trip.daily.map { "\($0) a day left" } ?? trip.status).font(poppins("Regular", 11)).lineLimit(1).minimumScaleFactor(0.7).privacySensitive()
           }
@@ -474,6 +518,7 @@ struct RateView: View {
       emptyMessage(entry)
     }
   }
+  private func hasTrend(_ rate: RateInfo) -> Bool { rate.quote != nil && rate.source != rate.home }
   private func inline(_ rate: RateInfo) -> String {
     guard let quote = rate.quote else { return "\(rate.source) \u{2192} \(rate.home)" }
     let base = unit(for: quote.value)
