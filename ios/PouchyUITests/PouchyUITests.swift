@@ -1,6 +1,129 @@
 import XCTest
 
 final class PouchyUITests: XCTestCase {
+  func testPassportParticleMap() throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 180
+    let app = zLaunch()
+    let passport = app.tabBars.buttons["Passport"]
+    let skip = app.buttons["Skip to setup"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      passport.exists || skip.exists
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 60), .completed, app.debugDescription)
+    if skip.exists {
+      skip.tap()
+      let start = app.buttons["Get started"]
+      XCTAssertTrue(start.waitForExistence(timeout: 10), app.debugDescription)
+      start.tap()
+      let later = app.buttons["Not now"]
+      if later.waitForExistence(timeout: 3) { later.tap() }
+    }
+    XCTAssertTrue(passport.waitForExistence(timeout: 15), app.debugDescription)
+    passport.tap()
+    let map = app.buttons["passport-map-open"]
+    XCTAssertTrue(map.waitForExistence(timeout: 15), "Run Metro with EXPO_PUBLIC_DEV_PRO=1.\n\(app.debugDescription)")
+    shot("passport-particle-card", app)
+    map.tap()
+    let close = app.buttons["passport-map-close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(passport.isHittable)
+    shot("passport-particle-fullscreen", app)
+    let full = app.otherElements["passport-map-fullscreen"]
+    full.pinch(withScale: 2, velocity: 1)
+    let centre = full.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+    centre.press(forDuration: 0.1, thenDragTo: full.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.48)))
+    shot("passport-particle-zoomed", app)
+    close.tap()
+    XCTAssertTrue(map.waitForExistence(timeout: 10))
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in map.isEnabled && map.isHittable }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+    map.tap()
+    let find = app.buttons["Find a country"]
+    XCTAssertTrue(find.waitForExistence(timeout: 10))
+    find.tap()
+    let search = app.textFields["Search countries"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("Japan")
+    let japan = app.buttons["Select Japan"]
+    XCTAssertTrue(japan.waitForExistence(timeout: 5))
+    japan.tap()
+    let newTrip = app.buttons["Start a trip to Japan"]
+    XCTAssertTrue(newTrip.waitForExistence(timeout: 5), app.debugDescription)
+    shot("passport-country-details", app)
+    newTrip.tap()
+    let name = app.textFields["Trip name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.buttons["Remove Japan"].exists, app.debugDescription)
+    let tripName = "Map check \(UUID().uuidString.prefix(6))"
+    name.tap()
+    name.typeText("\(tripName)\n")
+    let save = app.buttons["Save trip"]
+    reveal(save, app: app)
+    save.tap()
+    XCTAssertTrue(passport.waitForExistence(timeout: 10))
+    passport.tap()
+    reveal(map, app: app)
+    // Saving may leave Passport scrolled; return to its map without altering any trip.
+    for _ in 0..<8 {
+      if map.isHittable { break }
+      app.swipeDown()
+    }
+    XCTAssertTrue(map.isHittable, app.debugDescription)
+    map.tap()
+    XCTAssertTrue(find.waitForExistence(timeout: 10))
+    find.tap()
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("Japan")
+    XCTAssertTrue(japan.waitForExistence(timeout: 5))
+    japan.tap()
+    let existing = app.buttons["Open \(tripName)"]
+    XCTAssertTrue(existing.waitForExistence(timeout: 5), app.debugDescription)
+    existing.tap()
+    XCTAssertTrue(app.buttons["Edit trip"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(close.exists)
+    XCTAssertTrue(app.staticTexts[tripName].exists, app.debugDescription)
+  }
+
+  func testRateAccessoryMinimizesWithContentScroll() throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 120
+    let app = zLaunch()
+    for tabName in ["Settings", "Trip", "Passport"] {
+      let tab = app.tabBars.buttons[tabName]
+      XCTAssertTrue(tab.waitForExistence(timeout: 60), app.debugDescription)
+      tab.tap()
+      let expanded = app.buttons["rate-pill-expanded"]
+      let inline = app.buttons["rate-pill-inline"]
+      let expandedVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in expanded.isHittable }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [expandedVisible], timeout: 10), .completed, app.debugDescription)
+      let scroll = app.scrollViews.firstMatch
+      let content = scroll.children(matching: .other).firstMatch
+      let initialY = content.frame.minY
+      scroll.swipeUp()
+      shot("rate-accessory-\(tabName)-after-scroll", app)
+      // Trip and Passport can be short with the simulator's existing local data.
+      if tabName == "Settings" || content.frame.minY < initialY - 40 {
+        let inlineVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inline.isHittable && !expanded.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [inlineVisible], timeout: 10), .completed, app.debugDescription)
+        shot("rate-accessory-\(tabName)-inline", app)
+        scroll.swipeDown()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in expanded.isHittable && !inline.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed, app.debugDescription)
+        shot("rate-accessory-\(tabName)-expanded", app)
+      } else {
+        XCTAssertTrue(expanded.isHittable, app.debugDescription)
+      }
+      expanded.tap()
+      let converter = app.textFields["foreign-amount"]
+      XCTAssertTrue(converter.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertFalse(expanded.exists)
+      XCTAssertFalse(inline.exists)
+    }
+  }
+
   private func reveal(_ element: XCUIElement, app: XCUIApplication) {
     for _ in 0..<8 {
       if element.isHittable { return }

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, type LayoutChangeEvent } from 'react-native';
-import { AlphaType, Atlas, Canvas, ColorType, Skia, useTypeface, type SkColor, type SkRSXform } from '@shopify/react-native-skia';
+import { Canvas, useTypeface } from '@shopify/react-native-skia';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { makeMutable, useFrameCallback, useReducedMotion, useSharedValue, type SharedValue } from 'react-native-reanimated';
-import { FRAME_MS, emptyField, particleCount, retarget, step, type Field, type Pool, type Pointer } from './engine';
+import { makeMutable, useReducedMotion } from 'react-native-reanimated';
+import { particleCount, type Pool } from './engine';
+import { ParticleField, useParticleField } from './ParticleField';
 import { buildParts, defaultTints, fontFiles, samplePool, weightOf, type ParticleShapeSpec, type ParticleTints } from './shapes';
 
 export interface ParticleShapeProps extends Partial<ParticleTints> {
@@ -27,14 +28,6 @@ export interface ParticleShapeProps extends Partial<ParticleTints> {
   testID?: string;
 }
 
-const SPRITE = 4;
-const spriteRect = Skia.XYWHRect(0, 0, SPRITE, SPRITE);
-let spriteImage: ReturnType<typeof Skia.Image.MakeImage> = null;
-function sprite() {
-  spriteImage ??= Skia.Image.MakeImage({ width: SPRITE, height: SPRITE, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Premul },
-    Skia.Data.fromBytes(new Uint8Array(SPRITE * SPRITE * 4).fill(255)), SPRITE * 4);
-  return spriteImage;
-}
 let versions = 0;
 
 export default function ParticleCanvas({ shape, height = 150, density = 1, maxParticles = 2400, radius, push, padding, interactive = true,
@@ -45,13 +38,9 @@ export default function ParticleCanvas({ shape, height = 150, density = 1, maxPa
   const typeface = useTypeface(weight ? fontFiles[weight] : null);
   const tints = { ...defaultTints, ...tintProps };
   const n = particleCount(size.width, size.height, density, maxParticles);
-  const image = useMemo(sprite, []);
-  const sprites = useMemo(() => new Array(n).fill(spriteRect), [n]);
-  const transforms = useMemo(() => makeMutable<SkRSXform[]>(Array.from({ length: n }, () => Skia.RSXform(0, 0, -SPRITE, -SPRITE))), [n]);
-  const colors = useMemo(() => makeMutable<SkColor[]>(Array.from({ length: n }, () => Skia.Color('transparent'))), [n]);
-  const field = useMemo(() => makeMutable<Field>(emptyField()), [n]);
   const pool = useMemo(() => makeMutable<Pool | null>(null), [n]);
-  const pointer = useSharedValue<Pointer>({ x: 0, y: 0, active: false });
+  const scene = useParticleField(pool, n, assemble, paused);
+  const { pointer } = scene;
   const key = JSON.stringify([shape, tints, radius, push, padding]);
 
   useEffect(() => {
@@ -62,41 +51,6 @@ export default function ParticleCanvas({ shape, height = 150, density = 1, maxPa
       padding: padding ?? Math.round(Math.min(size.width, size.height) * 0.08),
     });
   }, [key, typeface, size.width, size.height, n, pool]);
-
-  const tick = useCallback((info: { timeSincePreviousFrame: number | null }) => {
-    'worklet';
-    const p = pool.value;
-    if (!p) return;
-    const f = field.value;
-    let changed = false;
-    if (f.version !== p.version) {
-      // Only the very first shape assembles from dust; later shapes morph from where the particles are.
-      retarget(f, p, n, Math.random, assemble && f.n === 0, reduced);
-      changed = true;
-    }
-    const moved = step(f, p, pointer.value, info.timeSincePreviousFrame ?? FRAME_MS, Math.random);
-    if (!changed && !moved) return;
-    transforms.modify(list => {
-      'worklet';
-      for (let i = 0; i < list.length; i++) {
-        if (i < f.n) list[i].set(f.size[i] / SPRITE, 0, f.x[i], f.y[i]);
-        else list[i].set(0, 0, -SPRITE, -SPRITE);
-      }
-      return list;
-    });
-    colors.modify(list => {
-      'worklet';
-      for (let i = 0; i < f.n && i < list.length; i++) {
-        const source = f.scattered[i] ? p.scatter : p.rest;
-        const o = f.part[i] * 4;
-        const c = list[i];
-        c[0] = source[o]; c[1] = source[o + 1]; c[2] = source[o + 2]; c[3] = source[o + 3];
-      }
-      return list;
-    });
-  }, [pool, field, pointer, transforms, colors, n, assemble, reduced]);
-  const frame = useFrameCallback(tick, false);
-  useEffect(() => { frame.setActive(!paused && n > 0); }, [frame, paused, n, tick]);
 
   const gesture = useMemo(() => {
     const set = (x: number, y: number, active: boolean) => {
@@ -122,8 +76,8 @@ export default function ParticleCanvas({ shape, height = 150, density = 1, maxPa
   return <GestureDetector gesture={gesture}>
     <View testID={testID} onLayout={onLayout} accessible={!!accessibilityLabel} accessibilityRole={accessibilityLabel ? 'image' : undefined}
       accessibilityLabel={accessibilityLabel} aria-hidden={!accessibilityLabel} style={{ height, width: '100%' }}>
-      {n > 0 && image && <Canvas style={{ flex: 1 }}>
-        <Atlas image={image} sprites={sprites} transforms={transforms as SharedValue<SkRSXform[]>} colors={colors as SharedValue<SkColor[]>} colorBlendMode="modulate" />
+      {n > 0 && <Canvas style={{ flex: 1 }}>
+        <ParticleField scene={scene} />
       </Canvas>}
     </View>
   </GestureDetector>;

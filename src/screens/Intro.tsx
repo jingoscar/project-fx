@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { Easing, Extrapolation, FadeIn, LinearTransition, interpolate, scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedScrollHandler,
@@ -9,10 +9,11 @@ import type { Currency } from '../domain';
 import { countries, countryCodes, unclaimedLand } from '../data/world';
 import { patchPreferences } from '../data/repository';
 import { useModelContext } from '../model';
+import { useAction } from '../useAction';
 import { AppleSignIn, canPromoteSignIn } from '../components/AppleSignIn';
 import { ParticleShape, type ParticleShapeSpec } from '../particles';
 import { CurrencyPicker } from '../components/CurrencyPicker';
-import { DarkSurface, EASE_OUT, Icon, Press, ProTag, T, enter, fonts, haptic } from '../ui';
+import { ActionError, DarkSurface, EASE_OUT, Icon, Press, ProTag, T, enter, fonts, haptic } from '../ui';
 
 const INK = '#0A0A0C';
 const GOLD = '#F2B53A';
@@ -34,7 +35,7 @@ const slides: { eyebrow: string; title: string; body: string; pro?: boolean }[] 
   { eyebrow: 'Trips', title: 'Every purchase,\nin one place.', body: 'Log as you go, set a budget, and always know what\u2019s left.' },
   { eyebrow: 'Passport', title: 'Watch your world\nfill in.', body: 'Every country you visit lights up on your map.', pro: true },
   { eyebrow: 'Widgets', title: 'Your rate, one\nglance away.', body: 'Put a saved rate or a trip on your Home Screen. One tap takes you straight in.' },
-  { eyebrow: 'Privacy', title: 'Yours, and only\nyours.', body: 'No account needed. No permissions to grant. Records stay on this device until you choose to sync them.' },
+  { eyebrow: 'Privacy', title: 'Yours, and only\nyours.', body: 'Convert without an account. Sign in with Apple to keep trips and expenses, backed up to your account. No bank, no tracking.' },
 ];
 const LAST = slides.length;
 
@@ -51,6 +52,9 @@ function Stage() {
   const [home, setHome] = useState<Currency>(model.preferences.home);
   const [pressed, setPressed] = useState(false);
   const [account, setAccount] = useState(false);
+  const finishTask = useAction('storage');
+  const [signingIn, setSigningIn] = useState(false);
+  const busy = finishTask.pending || signingIn;
   const scroller = useAnimatedRef<Animated.ScrollView>();
   const scrollX = useSharedValue(0);
   const { width } = size;
@@ -75,7 +79,7 @@ function Stage() {
     else finish();
   }
   function finish() {
-    void model.attempt(() => model.updatePreferences({ home, onboarded: true }));
+    void finishTask.run(() => model.updatePreferences({ home, onboarded: true }));
   }
   const onLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout;
@@ -85,8 +89,8 @@ function Stage() {
 
   return <View style={{ flex: 1 }} onLayout={onLayout}>
     <StatusBar style="light" />
-    {/* Starts on the launch screen's colour and dims to the stage, so first launch never flashes. */}
-    <Animated.View entering={FadeIn.duration(700)} style={[StyleSheet.absoluteFill, styles.stage]} />
+    {/* The launch screen is black, so the stage is simply there: fading it in would flash the page colour first. */}
+    <View style={[StyleSheet.absoluteFill, styles.stage]} />
     {width > 0 && <>
       <View style={{ position: 'absolute', top: stageTop, left: 0, right: 0, height: stage, pointerEvents: 'none' }}>
         <ParticleShape shape={shapes[account ? 5 : page]} height={stage} interactive={false} density={1.5} maxParticles={3600}
@@ -118,15 +122,15 @@ function Stage() {
         </Animated.View>}
         <Animated.View layout={glide} style={{ gap: 12 }}>
         {account ? <Animated.View entering={FadeIn.duration(220)} style={{ gap: 4 }}>
-          <AppleSignIn onSignedIn={id => Promise.all(['guest', id].map(space => patchPreferences(space, { home, onboarded: true })))} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Not now" disabled={model.busy} hitSlop={4} onPress={() => { haptic('select'); finish(); }}
+          <AppleSignIn onPendingChange={setSigningIn} onSignedIn={id => Promise.all(['guest', id].map(space => patchPreferences(space, { home, onboarded: true })))} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Not now" disabled={busy} aria-busy={busy} aria-disabled={busy} hitSlop={4} onPress={() => { haptic('select'); finish(); }}
             style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
-            {model.busy ? <ActivityIndicator color="#FFFFFF" /> : <T style={styles.skip}>Not now</T>}
+            {busy ? <ActivityIndicator color="#FFFFFF" /> : <T style={styles.skip}>Not now</T>}
           </Pressable>
-        </Animated.View> : <Press accessibilityRole="button" accessibilityLabel={label} accessibilityHint={`Page ${page + 1} of ${LAST + 1}`} disabled={model.busy}
+        </Animated.View> : <Press accessibilityRole="button" accessibilityLabel={label} accessibilityHint={`Page ${page + 1} of ${LAST + 1}`} disabled={busy} aria-busy={busy} aria-disabled={busy}
           onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} onPress={next}>
           <View style={styles.cta}>
-            {model.busy ? <ActivityIndicator color={INK} /> : <>
+            {busy ? <ActivityIndicator color={INK} /> : <>
               <T style={styles.ctaText}>{label}</T>
               <Animated.View style={{ transform: [{ translateX: pressed && !reduced ? 4 : 0 }], transitionProperty: 'transform', transitionDuration: 160, transitionTimingFunction: EASE_OUT }}>
                 <Icon name="arrow.right" size={16} color={INK} fallback={'\u2192'} />
@@ -134,6 +138,7 @@ function Stage() {
             </>}
           </View>
         </Press>}
+        <ActionError error={finishTask.error} />
         </Animated.View>
       </Animated.View>
       <Animated.View entering={FadeIn.duration(300).delay(640)} style={{ position: 'absolute', top: insets.top + 4, right: 12, pointerEvents: page < LAST && !account ? 'auto' : 'none' }}>
@@ -167,7 +172,7 @@ function Dot({ index, scrollX, width }: { index: number; scrollX: SharedValue<nu
   return <Animated.View style={[{ height: 6, borderRadius: 3, backgroundColor: '#FFFFFF' }, style]} />;
 }
 const styles = StyleSheet.create({
-  stage: { backgroundColor: '#0B0B0C', experimental_backgroundImage: Platform.OS === 'web' ? undefined : 'linear-gradient(to bottom, #1A1A1C 0%, #0B0B0C 55%, #000000 100%)' },
+  stage: { backgroundColor: '#0B0B0C', experimental_backgroundImage: 'linear-gradient(to bottom, #1A1A1C 0%, #0B0B0C 55%, #000000 100%)' },
   eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   eyebrow: { color: 'rgba(255,255,255,0.6)', fontSize: 11, lineHeight: 16, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase' },
   title: { color: '#FFFFFF', fontFamily: fonts.semibold, fontSize: 32, lineHeight: 38, letterSpacing: -1 },

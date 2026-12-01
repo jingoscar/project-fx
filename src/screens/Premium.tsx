@@ -10,29 +10,31 @@ import { File } from 'expo-file-system';
 import { categories, csv, freeTripLimit, money, mrz, total, tripCount, tripCountries, tripDays, type Expense, type Trip } from '../domain';
 import { countries } from '../data/world';
 import { devPro, useModelContext } from '../model';
+import { useAction } from '../useAction';
 import { UserError, report } from '../errors';
 import { navigation, type ProReason, type Routes } from '../navigation';
 import { shareTextFile } from '../services/export';
 import { requireTravelNative, travelNative } from '../../modules/travel-native';
 import { ELECTRIC, alpha, tripTint } from '../tint';
-import { Badge, Button, Card, Chip, Group, Hero, Icon, Label, Meter, Orbit, Page, Stat, T, Toggle, categorySymbols, enter, fonts, haptic, useTheme } from '../ui';
+import { ActionError, Badge, Button, Card, Chip, Group, Hero, Icon, Label, Meter, Orbit, Page, PendingStatus, Stat, T, Toggle, categorySymbols, enter, fonts, haptic, useTheme } from '../ui';
 import { ParticleShape, type ParticleShapeSpec } from '../particles';
 import { Flag } from '../components/Flag';
 import { ScreenHeader } from '../components/ScreenHeader';
 import type { SFSymbol } from 'expo-symbols';
 
 const pillars: { reason: ProReason | 'widgets'; icon: SFSymbol; title: string; text: string }[] = [
+  { reason: 'everyday', icon: 'house.fill', title: 'Everyday ledger', text: 'Daily spending between trips: month-by-month charts, comparisons, a budget and repeating payments.' },
   { reason: 'trips', icon: 'infinity', title: 'Unlimited trips', text: `Free includes ${freeTripLimit} trips. Pro has no limit.` },
   { reason: 'map', icon: 'globe.americas.fill', title: 'Your world map', text: 'Countries fill in as you travel, with continents and days away.' },
-  { reason: 'story', icon: 'play.rectangle.fill', title: 'Trip stories', text: 'An animated recap and three private share-card designs.' },
+  { reason: 'story', icon: 'play.rectangle.fill', title: 'Trip stories', text: 'Full-screen replays and individual video or image stories to share on iOS.' },
   { reason: 'pace', icon: 'gauge.with.needle.fill', title: 'Budget pacing', text: 'A daily allowance, an honest pace check and category budgets.' },
   { reason: 'multi', icon: 'square.stack.3d.up.fill', title: 'Every price, four ways', text: 'See a price in your starred currencies at a glance.' },
-  { reason: 'widgets', icon: 'lock.rectangle.stack.fill', title: 'Lock Screen and large widgets', text: 'Rate, trip spend and daily allowance where you glance.' },
+  { reason: 'widgets', icon: 'lock.rectangle.stack.fill', title: 'Lock Screen and large widgets', text: 'Rate, trip spend, daily allowance and the Everyday week where you glance.' },
   { reason: 'export', icon: 'square.and.arrow.up.fill', title: 'PDF and CSV exports', text: 'A clean report or spreadsheet of any trip or your everyday spending.' },
 ];
 const headlines: Record<ProReason | 'default', string> = {
   default: 'Beyond\nthe numbers.', trips: 'Every trip.\nNo limit.', map: 'Your world,\nfilled in.', story: 'Relive\nevery trip.',
-  pace: 'Know your\ndaily pace.', multi: 'One price.\nFour currencies.', export: 'Take your\nrecords anywhere.',
+  pace: 'Know your\ndaily pace.', multi: 'One price.\nFour currencies.', export: 'Take your\nrecords anywhere.', everyday: 'Every day,\naccounted for.',
 };
 
 export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
@@ -40,16 +42,21 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
   const { c, s } = useTheme();
   const reason = route.params?.reason;
   const [price, setPrice] = useState<string | null>(null);
+  const productTask = useAction('purchase');
+  const purchaseTask = useAction('purchase');
   const focused = useIsFocused();
   const [status, setStatus] = useState('Checking App Store availability...');
   const used = tripCount(model.records);
-  useEffect(() => {
-    let active = true;
+  const loadProduct = () => productTask.run(async () => {
     if (!travelNative) { setStatus('Purchases are available in the Pouchy iOS build, not this browser or Expo Go.'); return; }
-    travelNative.product().then(product => { if (active) { setPrice(product.price); setStatus('One-time purchase. No subscription.'); } })
-      .catch(e => { const issue = report(e, 'purchase'); if (active) setStatus(String(e?.message).includes('not available from the App Store') ? 'Pro isn\u2019t on sale in the App Store yet.' : issue ? 'The App Store isn\u2019t reachable right now. Try again later.' : ''); });
-    return () => { active = false; };
-  }, []);
+    setStatus('Checking App Store availability...');
+    const product = await travelNative.product();
+    setPrice(product.price); setStatus('One-time purchase. No subscription.');
+  });
+  useEffect(() => { void loadProduct(); }, []);
+  if (!model.entitlementReady) return <Page><ScreenHeader title="Pro." />
+    {!model.entitlementError && <PendingStatus label="Checking your purchase..." />}
+    <ActionError error={model.entitlementError} />{model.entitlementError && <Button title="Retry purchase check" onPress={model.reconcilePro} />}</Page>;
   // The particles re-form from "Pro" into the Pouchy mascot the moment Pro is active: the one celebratory beat.
   const shape: ParticleShapeSpec = model.pro ? { kind: 'fireworks' } : { kind: 'text', text: 'Pro', weight: 'bold' };
   return <Page><ScreenHeader title="Pro." />
@@ -67,9 +74,11 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
       <Badge icon={p.icon} color={p.reason === reason ? ELECTRIC : undefined} />
       <View style={{ flex: 1, gap: 2 }}><T style={{ fontWeight: '600' }}>{p.title}</T><T style={s.muted}>{p.text}</T></View>
     </View>)}</Group>
-    <T style={s.muted}>{status}</T>
+    {productTask.pending ? <PendingStatus label="Checking App Store availability..." /> : !productTask.error && <T style={s.muted}>{status}</T>}
+    <ActionError error={productTask.error ?? purchaseTask.error ?? model.entitlementError} />
+    {productTask.error && <Button secondary title="Retry App Store" onPress={loadProduct} />}
     {model.pro ? <Card style={s.row}><Icon name="checkmark.seal.fill" size={20} color={c.success} /><T style={{ flex: 1 }}>{devPro ? 'Pro is unlocked for development testing. Release builds ignore this.' : 'Pro is active on this App Store account.'}</T></Card> :
-      <Button title={price ? `Unlock Pro - ${price}` : 'Pro currently unavailable'} icon="sparkles" tint={ELECTRIC} disabled={!price} onPress={() => model.attempt(async () => {
+      <Button title={price ? `Unlock Pro - ${price}` : productTask.pending ? 'Checking price...' : 'Pro currently unavailable'} icon="sparkles" tint={ELECTRIC} disabled={!price || purchaseTask.pending} onPress={() => purchaseTask.run(async () => {
         const result = await requireTravelNative().purchase();
         if (result === 'pending') setStatus('Waiting for Apple approval. Nothing is unlocked until the purchase is verified.');
         else if (result === 'cancelled') setStatus('Purchase cancelled. Your free features are unchanged.');
@@ -79,11 +88,11 @@ export function ProScreen({ route }: NativeStackScreenProps<Routes, 'Pro'>) {
           if (active) haptic('success');
         }
         else throw new UserError('Apple couldn\u2019t activate Pro yet. Please try Restore purchases.');
-      }, 'purchase')} />}
-    <Button secondary title="Restore purchases" icon="arrow.clockwise" onPress={() => model.attempt(async () => {
+      })} />}
+    <Button secondary title="Restore purchases" disabled={purchaseTask.pending || !travelNative} icon="arrow.clockwise" onPress={() => purchaseTask.run(async () => {
       const active = await requireTravelNative().restore(); model.setPro(active);
       setStatus(active ? 'Pro restored.' : 'No Pro purchase found for this App Store account.');
-    }, 'purchase')} />
+    })} />
     <T style={s.muted}>Conversion, expense logging, {freeTripLimit} trips, all readable history, basic totals and your free data export stay free.</T>
   </Page>;
 }
@@ -104,7 +113,9 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
   const [design, setDesign] = useState<Design>('poster');
   const focused = useIsFocused();
   const card = useRef<View>(null);
+  const sharing = useAction();
   const trip = model.records.find((r): r is Trip => r.kind === 'trip' && !r.deleted && r.id === route.params.tripId);
+  if (!model.entitlementReady) return <Page><ScreenHeader title="Trip story." />{!model.entitlementError && <PendingStatus label="Checking your purchase..." />}<ActionError error={model.entitlementError} />{model.entitlementError && <Button title="Retry" onPress={model.reconcilePro} />}</Page>;
   if (!model.pro) return <Page><ScreenHeader title="Trip story." /><T>A full recap is part of the one-time Pro upgrade. Your records remain free.</T><Button title="See Pro" icon="sparkles" onPress={() => navigation.navigate('Pro', { reason: 'story' })} /></Page>;
   if (!trip) return <Page><ScreenHeader title="Unavailable." /><T>{'This trip was deleted or isn\u2019t on this device.'}</T></Page>;
   const tint = tripTint(trip);
@@ -145,12 +156,12 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
         {chapter === 4 && <><T style={[s.display, s.white]}>Keep the{'\n'}perspective.</T><T style={s.white}>Share the memory. Keep the numbers private.</T></>}
       </Animated.View>
     </Hero>
-    <View style={s.row}><View style={{ flex: 1 }}><Button secondary title="Back" icon="chevron.left" disabled={chapter === 0} onPress={() => go(chapter - 1)} /></View>
-      <View style={{ flex: 1 }}><Button title={chapter === 4 ? 'Replay' : 'Next'} tint={tint} icon={chapter === 4 ? 'arrow.counterclockwise' : 'chevron.right'} onPress={() => go((chapter + 1) % 5)} /></View></View>
+    <View style={s.row}><View style={{ flex: 1 }}><Button secondary title="Back" icon="chevron.left" disabled={chapter === 0 || sharing.pending} onPress={() => go(chapter - 1)} /></View>
+      <View style={{ flex: 1 }}><Button title={chapter === 4 ? 'Replay' : 'Next'} disabled={sharing.pending} tint={tint} icon={chapter === 4 ? 'arrow.counterclockwise' : 'chevron.right'} onPress={() => go((chapter + 1) % 5)} /></View></View>
     {chapter === 4 && <>
       <Label>Share card</Label>
-      <View style={s.wrap}>{designs.map(d => <Chip key={d.id} title={d.title} icon={d.icon} tint={tint} selected={design === d.id} onPress={() => setDesign(d.id)} />)}</View>
-      <Card style={s.row}><T style={{ flex: 1 }}>Include total on share card</T><Toggle accessibilityLabel="Include total on share card" value={showAmounts} onValueChange={setShowAmounts} /></Card>
+      <View style={s.wrap}>{designs.map(d => <Chip key={d.id} title={d.title} icon={d.icon} tint={tint} disabled={sharing.pending} selected={design === d.id} onPress={() => setDesign(d.id)} />)}</View>
+      <Card style={s.row}><T style={{ flex: 1 }}>Include total on share card</T><Toggle accessibilityLabel="Include total on share card" disabled={sharing.pending} value={showAmounts} onValueChange={setShowAmounts} /></Card>
       <View ref={card} collapsable={false} style={{ padding: 4 }}>
         {design === 'poster' && <Hero tint={tint} style={{ minHeight: 320, gap: 8 }}>
           <Label light>Pouchy</Label><T style={[s.display, s.white]}>{trip.name}</T><Orbit />
@@ -188,14 +199,14 @@ export function StoryScreen({ route }: NativeStackScreenProps<Routes, 'Story'>) 
         </View>}
       </View>
       <T style={s.muted}>Preview above. No merchant names or exact dates are shared. The trip name{places.length ? ' and destinations are' : ' is'} included.</T>
-      <Button title="Share image" icon="square.and.arrow.up" tint={tint} disabled={Platform.OS === 'web'} onPress={() => model.attempt(async () => {
+      <Button title="Share image" icon="square.and.arrow.up" tint={tint} disabled={sharing.pending} onPress={() => sharing.run(async () => {
         if (!model.pro) throw new UserError('Pro is required.');
         const uri = await captureRef(card, { format: 'png', quality: 1 });
         try { await Sharing.shareAsync(uri, { mimeType: 'image/png' }); } finally { const file = new File(uri); if (file.exists) file.delete(); }
       })} />
-      {Platform.OS === 'web' && <T style={s.muted}>Image sharing is available in the iOS app.</T>}
     </>}
-    <Button secondary title="Export this trip as CSV" icon="tablecells" onPress={() => model.attempt(async () => {
+    <ActionError error={sharing.error} />
+    <Button secondary title="Export this trip as CSV" disabled={sharing.pending} icon="tablecells" onPress={() => sharing.run(async () => {
       if (!model.pro) throw new UserError('Pro is required.');
       await shareTextFile(`pouchy-${trip.id}.csv`, csv(trip, expenses), 'text/csv');
     })} />

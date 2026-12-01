@@ -69,6 +69,8 @@
 	<string>Pouchy never records audio. iOS requires this note because the photo picker can also open the camera.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pouchy uses a photo you choose as a trip background. Photos stay on your iPhone.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Pouchy saves a story image or video to Photos only when you choose Save in the share sheet.</string>
 	<key>PouchyAppGroup</key>
 	<string>group.com.jwgconsulting.pouchy.app</string>
 	<key>PouchyProProduct</key>

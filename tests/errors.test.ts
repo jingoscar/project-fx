@@ -44,7 +44,7 @@ describe('error policy', () => {
     expect(toIssue(new Error('SQLITE_FULL: database or disk is full'))!.kind).toBe('storage');
     expect(toIssue(Object.assign(new Error('invalid claim'), { name: 'AuthApiError' }))!.kind).toBe('auth');
     expect(toIssue(new Error('StoreKit unavailable'), 'purchase')!.kind).toBe('purchase');
-    expect(toIssue(Object.assign(new Error('x'), { name: 'SyncConflict' }))).toMatchObject({ kind: 'sync', retryable: false });
+    expect(toIssue(Object.assign(new Error('x'), { name: 'SessionEnded' }))).toMatchObject({ kind: 'auth', title: 'Sign in again to sync', retryable: false });
   });
   it('plain-object errors from Supabase get the same treatment', () => {
     expect(toIssue({ message: 'Failed to fetch', code: '' }, 'sync')!.kind).toBe('offline');

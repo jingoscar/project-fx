@@ -12,7 +12,17 @@ export async function cachedRate(source: Currency, home: Currency, date?: string
   const exact = rows.find(r => r.key === key(source, home, date));
   return exact ? rateSchema.parse(JSON.parse(exact.value!)) : null;
 }
-export async function fetchRate(source: Currency, home: Currency, date?: string): Promise<Rate> {
+const requests = new Map<string, Promise<Rate>>();
+export function fetchRate(source: Currency, home: Currency, date?: string): Promise<Rate> {
+  const id = key(source, home, date);
+  let request = requests.get(id);
+  if (!request) {
+    request = requestRate(source, home, date).finally(() => requests.delete(id));
+    requests.set(id, request);
+  }
+  return request;
+}
+async function requestRate(source: Currency, home: Currency, date?: string): Promise<Rate> {
   if (source === home) return (await cachedRate(source, home, date))!;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);

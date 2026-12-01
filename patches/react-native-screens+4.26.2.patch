@@ -1,0 +1,51 @@
+diff --git a/node_modules/react-native-screens/ios/tabs/screen/RNSTabsScreenViewController.mm b/node_modules/react-native-screens/ios/tabs/screen/RNSTabsScreenViewController.mm
+index 24bb71e..627bfdc 100644
+--- a/node_modules/react-native-screens/ios/tabs/screen/RNSTabsScreenViewController.mm
++++ b/node_modules/react-native-screens/ios/tabs/screen/RNSTabsScreenViewController.mm
+@@ -140,6 +140,46 @@ - (nullable UIScrollView *)findContentScrollView
+ 
+ #if !TARGET_OS_TV
+ 
++- (nullable UIScrollView *)contentScrollViewForEdge:(NSDirectionalRectEdge)edge
++{
++  UIScrollView *scrollView = [super contentScrollViewForEdge:edge];
++  if (scrollView != nil || (edge & NSDirectionalRectEdgeBottom) == 0) {
++    return scrollView;
++  }
++  if (UIScrollView *content = [self findContentScrollView]; content != nil) {
++    return content;
++  }
++  // Native-stack wrappers can put a decorative view before the actual page.
++  UIViewController *contentController = self;
++  while (contentController.childViewControllers.count == 1 ||
++         [contentController isKindOfClass:UINavigationController.class]) {
++    UIViewController *child = [contentController isKindOfClass:UINavigationController.class]
++        ? static_cast<UINavigationController *>(contentController).visibleViewController
++        : contentController.childViewControllers.firstObject;
++    if (child == nil) {
++      break;
++    }
++    contentController = child;
++  }
++  NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:contentController.view];
++  for (NSUInteger index = 0; index < queue.count; index++) {
++    UIView *view = queue[index];
++    if (view.hidden || view.alpha == 0) {
++      continue;
++    }
++    if ([view isKindOfClass:UIScrollView.class]) {
++      UIScrollView *candidate = static_cast<UIScrollView *>(view);
++      if (candidate.scrollEnabled &&
++          (candidate.alwaysBounceVertical || candidate.contentSize.height > candidate.bounds.size.height)) {
++        return candidate;
++      }
++      continue;
++    }
++    [queue addObjectsFromArray:view.subviews];
++  }
++  return nil;
++}
++
+ - (RNSOrientation)evaluateOrientation
+ {
+   if ([self.childViewControllers.lastObject respondsToSelector:@selector(evaluateOrientation)]) {

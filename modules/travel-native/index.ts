@@ -8,6 +8,13 @@ export type WidgetSnapshot = {
   pro?: boolean; trip?: string | null; tint?: string; daily?: string | null; categories?: { name: string; amount: string }[];
 };
 type TravelNative = {
+  diagnosticsAllowed?: boolean;
+  storyVersion?: number;
+  globeVersion?: number;
+  exportStory?(json: string, format: 'mp4' | 'png', reducedMotion: boolean): Promise<string>;
+  cancelStoryExport?(): Promise<void>;
+  /** Replaces every scheduled piggybank reminder. Absent on binaries built before piggybanks. */
+  scheduleReminders?(json: string): Promise<void>;
   product(): Promise<{ id: string; price: string; name: string }>;
   entitled(): Promise<boolean>;
   purchase(): Promise<'purchased' | 'pending' | 'cancelled' | 'unavailable'>;
@@ -21,8 +28,10 @@ type TravelNative = {
   pushToken(): Promise<string>;
   // The pouchy:// link from the last tapped Pouchy notification, cleared once read.
   takeNotificationLink(): string | null;
+  readNotificationHistory?(): Promise<{ id: string; date: string; url: string }[]>;
   addListener(event: 'entitlementChanged', listener: (event: { active: boolean }) => void): EventSubscription;
   addListener(event: 'notificationOpened', listener: () => void): EventSubscription;
+  addListener(event: 'notificationReceived', listener: () => void): EventSubscription;
 };
 export const travelNative = requireOptionalNativeModule<TravelNative>('TravelNative');
 export function requireTravelNative() {

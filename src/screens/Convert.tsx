@@ -1,22 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import type { RouteProp } from '@react-navigation/native';
 import Animated, { Easing, FadeIn, FadeInDown, FadeInUp, FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Decimal from 'decimal.js';
-import { amount as digitsOnly, boardRate, currencyCodes, dayBefore, currencyNames, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, trendLabel, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
+import { amount as digitsOnly, boardRate, currencyCodes, currencyNames, convert, convertBack, digits, groupTyped, localDate, major, money, parseAmount, rateAge, rateSchema, rateText, separator, trendLabel, ungroupTyped, type Currency, type Rate, type Trip } from '../domain';
 import { useModelContext } from '../model';
-import { inputMessage, report } from '../errors';
+import { inputMessage } from '../errors';
 import { useRate, useTrend } from '../hooks';
-import { cachedRate } from '../services/rates';
-import { widgetSnapshot, widgetSources } from '../widget';
 import { navigation, type Tabs } from '../navigation';
-import { Card, EASE_OUT, Group, Icon, Page, Press, ProTag, Sheet, T, Title, TrendMark, fonts, haptic, useTheme } from '../ui';
+import { ActionError, Button, Card, EASE_OUT, Group, Icon, Page, PendingStatus, Press, ProTag, Sheet, T, Title, TrendMark, fonts, haptic, useTheme } from '../ui';
+import { useFavorites } from '../useFavorites';
+import { useAction } from '../useAction';
+import { RateStatus } from '../components/RatePill';
 import { tripTint } from '../tint';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Flag } from '../components/Flag';
 import { ERASE, Keypad, THOUSAND } from '../components/Keypad';
-import { travelNative } from '../../modules/travel-native';
+import { setLaunchTarget } from '../launch';
 
 const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
 // After a swap each row arrives from where the other one was, so the exchange reads as one motion.
@@ -24,6 +25,8 @@ const arrive = (from: 'above' | 'below', reduced: boolean) => reduced ? FadeIn.d
   : (from === 'below' ? FadeInDown : FadeInUp).duration(240).easing(easeOut).withInitialValues({ transform: [{ translateY: from === 'below' ? 14 : -14 }] });
 
 export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) {
+  // Where the launch splash's price tag lands.
+  const landing = useRef<View>(null);
   const model = useModelContext();
   const { c, s } = useTheme();
   const trip = model.records.find((r): r is Trip => r.kind === 'trip' && r.id === model.preferences.activeTrip && !r.deleted);
@@ -40,7 +43,8 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   const swapped = swaps % 2 === 1;
   const from = swapped ? target : source;
   const to = swapped ? source : target;
-  const { rate: reference, message } = useRate(source, target);
+  const referenceState = useRate(source, target);
+  const { rate: reference, message } = referenceState;
   const rate = manual?.source === source && manual.home === target ? manual : reference;
   const trend = useTrend(rate);
   const reduced = useReducedMotion();
@@ -86,28 +90,15 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
   } catch (e) { inputError = inputMessage(e, 'Enter a valid amount.'); }
   // The price abroad, whichever side was typed: what gets saved and compared.
   const foreign = swapped ? converted : minor;
-  useEffect(() => {
-    if (!travelNative) return;
-    const native = travelNative;
-    let active = true;
-    const codes = widgetSources(model.preferences.source ?? homeDefault, homeDefault, model.preferences.favorites);
-    // Saved rates only: the widget fetches fresh ones itself, and these keep its up/down mark when it's offline.
-    Promise.all(codes.map(async code => {
-      const rate = await cachedRate(code, homeDefault);
-      return [rate, rate ? await cachedRate(code, homeDefault, dayBefore(rate.date)) : null] as const;
-    }))
-      .then(found => active ? native.writeWidget(JSON.stringify(widgetSnapshot({ records: model.records, preferences: model.preferences, pro: model.pro,
-        source: model.preferences.source ?? homeDefault, home: homeDefault, rates: found.map(([rate]) => rate), previous: found.map(([, before]) => before) }))) : undefined)
-      .catch(e => report(e, 'app'));
-    return () => { active = false; };
-  }, [reference, trend?.direction, homeDefault, model.records, model.preferences, model.pro]);
+  // A freshly fetched rate is now cached; the app-level widget writer passes it on.
+  useEffect(() => { model.refreshWidget(); }, [reference, trend?.direction]);
   function pickSource(code: Currency) {
     setSource(code); setChosen(true); setManual(null);
-    void model.attempt(() => model.updatePreferences({ source: code }));
+    return model.updatePreferences({ source: code });
   }
   function pickTarget(code: Currency) {
     setTarget(code); setManual(null);
-    if (!trip) void model.attempt(() => model.updatePreferences({ home: code }));
+    if (!trip) return model.updatePreferences({ home: code });
   }
   function swap() {
     haptic('select');
@@ -123,11 +114,11 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
 
   // At accessibility text sizes the card outgrows the screen, so the page scrolls instead of pinning the keypad.
   return <Page fixed={useWindowDimensions().fontScale <= 1.25} compact>
-    <ScreenHeader title="Convert." />
+    <ScreenHeader title="Convert." notifications />
     <Card style={{ padding: 0, gap: 0 }}>
       <Animated.View key={`from${swaps}`} entering={swaps ? arrive('below', reduced) : undefined} style={[styles.row, { zIndex: 2 }]}>
         <CurrencyPicker inline label="Convert from" value={from} placeholder={!chosen}
-          hint={chosen ? undefined : `Tap to see all ${currencyCodes.length} currencies`} onChange={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />
+          hint={chosen ? undefined : `Tap to see all ${currencyCodes.length} currencies`} onChange={code => { setAmount(''); return (swapped ? pickTarget : pickSource)(code); }} />
         <Animated.View style={[{ flex: 1 }, nudgeStyle]}>
           <TextInput accessibilityLabel={`Amount in ${from}`} testID="foreign-amount" value={groupTyped(amount)} onChangeText={text => setAmount(ungroupTyped(text))} placeholder="0" placeholderTextColor={c.muted}
             keyboardType="decimal-pad" showSoftInputOnFocus={false} maxLength={20} selectionColor={tint}
@@ -147,7 +138,8 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
       </View>
       <Animated.View key={`to${swaps}`} entering={swaps ? arrive('above', reduced) : undefined} style={[styles.row, { paddingTop: 10, paddingBottom: 6 }]}>
         <CurrencyPicker inline label="Convert to" value={to} onChange={swapped ? pickSource : pickTarget} />
-        <Pressable style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={`${shown} ${to}`} accessibilityHint={more ? 'Hides other currencies' : 'Shows this price in more currencies'}
+        <Pressable ref={landing} onLayout={() => landing.current?.measureInWindow((x, y, width, height) => setLaunchTarget({ x, y, width, height }))}
+          style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={`${shown} ${to}`} accessibilityHint={more ? 'Hides other currencies' : 'Shows this price in more currencies'}
           accessibilityState={{ expanded: more }} onPress={() => { haptic('select'); setMore(m => !m); }}>
           <T adjustsFontSizeToFit numberOfLines={1} style={[styles.amount, { color: converted ? c.ink : c.muted }]}>{shown}</T>
         </Pressable>
@@ -176,7 +168,8 @@ export function ConvertScreen({ route }: { route: RouteProp<Tabs, 'Convert'> }) 
         <AlsoIn source={source} exclude={[source, target]} minor={foreign} />
       </Animated.View>}
     </Card>
-    {model.pro && <FavouriteRates to={to} from={from} tint={tint} onPick={code => { setAmount(''); (swapped ? pickTarget : pickSource)(code); }} />}
+    {chosen && !sameCurrency && rate !== manual && <RateStatus {...referenceState} />}
+    {model.pro && <FavouriteRates to={to} from={from} tint={tint} onPick={code => { setAmount(''); return (swapped ? pickTarget : pickSource)(code); }} />}
     {inputError ? <T accessibilityRole="alert" style={[s.small, { color: c.danger, paddingHorizontal: 4 }]}>{inputError}</T> : null}
     <View style={{ flexGrow: 1, flexBasis: 0 }} />
     <Keypad decimal={decimal} tint={tint} onKey={pressKey} onClear={() => { if (amount) { haptic('stamp'); setAmount(''); } }} />
@@ -188,6 +181,10 @@ function AlsoIn({ source, exclude, minor }: { source: Currency; exclude: Currenc
   const model = useModelContext();
   const { c, s } = useTheme();
   const extras = model.preferences.favorites.filter(code => !exclude.includes(code)).slice(0, 3);
+  if (!model.entitlementReady) return <View style={styles.extra}>
+    {model.entitlementError ? <Button secondary title="Retry purchase check" onPress={model.reconcilePro} /> : <PendingStatus label="Checking your purchase..." />}
+    <ActionError error={model.entitlementError} />
+  </View>;
   if (!model.pro) return <Press accessibilityRole="button" accessibilityLabel="See this price in more currencies, a Pro feature"
     onPress={() => { haptic('select'); navigation.navigate('Pro', { reason: 'multi' }); }}>
     <View style={[styles.extra, { borderTopColor: c.line }]}>
@@ -203,73 +200,68 @@ function AlsoIn({ source, exclude, minor }: { source: Currency; exclude: Currenc
 }
 function AlsoInRow({ source, target, minor }: { source: Currency; target: Currency; minor: string | null }) {
   const { c } = useTheme();
-  const { rate } = useRate(source, target);
+  const reference = useRate(source, target);
+  const { rate } = reference;
   let value = '\u2014';
   try { if (minor && rate) value = money(convert(minor, source, target, rate), target); } catch { value = '\u2014'; }
-  return <View style={[styles.extra, { borderTopColor: c.line }]} accessible accessibilityLabel={`In ${target}: ${value}`}>
+  return <View><View style={[styles.extra, { borderTopColor: c.line }]} accessible accessibilityLabel={`In ${target}: ${value}. ${reference.message}`} aria-busy={reference.loading}>
     <Flag code={target} size={22} />
     <T style={{ flex: 1, color: c.muted }}>{target}</T>
     <T numberOfLines={1} style={{ fontWeight: '600', fontVariant: ['tabular-nums'] }}>{value}</T>
-  </View>;
+  </View><RateStatus {...reference} compact /></View>;
 }
 // Pro: a board of reference rates from each starred currency into the current target. Tap one to convert from it.
-// Fixed height, so loading and errors never shift the keypad.
-function FavouriteRates({ to, from, tint, onPick }: { to: Currency; from: Currency; tint: string; onPick: (code: Currency) => void }) {
+// Quote loading keeps the board height stable.
+function FavouriteRates({ to, from, tint, onPick }: { to: Currency; from: Currency; tint: string; onPick: (code: Currency) => void | Promise<unknown> }) {
   const model = useModelContext();
+  const selection = useAction('storage');
   const { c } = useTheme();
   const [editing, setEditing] = useState(false);
   const shown = model.preferences.favorites.filter(code => code !== to);
-  return <View style={styles.board}>
+  return <><View style={styles.board}>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -20 }}
       contentContainerStyle={{ gap: 8, paddingHorizontal: 20 }}>
       <Press scale={0.95} accessibilityRole="button" accessibilityLabel="Edit favourite rates" onPress={() => { haptic('select'); setEditing(true); }}>
         <View style={[styles.tile, styles.edit, { backgroundColor: c.surface, borderColor: c.line }]}>
-          <Icon name={shown.length ? 'pencil' : 'plus'} size={15} color={c.accent} fallback={shown.length ? '\u270e' : '+'} />
+          {selection.pending ? <ActivityIndicator size="small" color={c.accent} accessibilityLabel="Choosing currency" />
+            : <Icon name={shown.length ? 'pencil' : 'plus'} size={15} color={c.accent} fallback={shown.length ? '\u270e' : '+'} />}
         </View>
       </Press>
-      {shown.map(code => <FavouriteRate key={code} source={code} home={to} active={code === from} tint={tint} onPress={() => { haptic('select'); onPick(code); }}
+      {shown.map(code => <FavouriteRate key={code} source={code} home={to} active={code === from} tint={tint} disabled={selection.pending} onPress={() => { haptic('select'); void selection.run(() => onPick(code)); }}
         onLongPress={() => { haptic('stamp'); navigation.navigate('Rates', { source: code, home: to }); }} />)}
     </ScrollView>
     <FavouritesSheet visible={editing} onClose={() => setEditing(false)} />
-  </View>;
+  </View><ActionError error={selection.error} /></>;
 }
-function FavouriteRate({ source, home, active, tint, onPress, onLongPress }: { source: Currency; home: Currency; active: boolean; tint: string; onPress: () => void; onLongPress: () => void }) {
+function FavouriteRate({ source, home, active, tint, disabled, onPress, onLongPress }: { source: Currency; home: Currency; active: boolean; tint: string; disabled: boolean; onPress: () => void; onLongPress: () => void }) {
   const { c } = useTheme();
-  const { rate } = useRate(source, home);
+  const { rate, loading, message, issue } = useRate(source, home);
   const trend = useTrend(rate);
   const quote = rate ? boardRate(rate.value) : null;
-  return <Press accessibilityRole="button" accessibilityState={{ selected: active }}
-    accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}. ${trendLabel(trend)}` : `${source} to ${home}, rate unavailable`}
+  return <Press disabled={disabled} accessibilityRole="button" aria-selected={active} aria-busy={loading || disabled} aria-disabled={disabled}
+    accessibilityLabel={quote ? `${quote.unit} ${source} equals ${quote.value} ${home}. ${trendLabel(trend)}. ${message}` : `${source} to ${home}. ${message}`}
     accessibilityHint={`Converts from ${source}`} onPress={onPress} onLongPress={onLongPress}
     accessibilityActions={[{ name: 'longpress', label: 'Rate history and alerts' }]} onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'longpress') onLongPress(); }}>
     <View style={[styles.tile, { backgroundColor: c.surface, borderColor: active ? tint : c.line }]}>
       <Flag code={source} size={26} />
       <View>
-        <View style={styles.tileTop}><T style={[styles.tileLabel, { color: c.muted }]}>{quote?.unit ?? 1} {source}</T>{quote && <TrendMark trend={trend} size={8} />}</View>
+        <View style={styles.tileTop}><T style={[styles.tileLabel, { color: c.muted }]}>{quote?.unit ?? 1} {source}{loading ? ' / Checking' : issue ? rate ? ' / Saved' : ' / Unavailable' : ''}</T>{quote && <TrendMark trend={trend} size={8} />}</View>
         <T style={styles.tileValue}>{quote?.value ?? '\u2014'}<T style={[styles.tileLabel, { color: c.muted }]}> {home}</T></T>
       </View>
     </View>
   </Press>;
 }
 function FavouritesSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const model = useModelContext();
+  const favorites = useFavorites();
   const { c, s } = useTheme();
-  // Local draft so quick successive taps build on each other instead of on a not-yet-saved preference.
-  const [draft, setDraft] = useState(model.preferences.favorites);
-  useEffect(() => { if (visible) setDraft(model.preferences.favorites); }, [visible]);
-  function toggle(code: Currency) {
-    haptic('select');
-    const next = draft.includes(code) ? draft.filter(f => f !== code) : [...draft, code];
-    setDraft(next);
-    void model.attempt(() => model.updatePreferences({ favorites: next }), 'storage');
-  }
   return <Sheet visible={visible} onClose={onClose}><Page>
     <Title>Favourite rates.</Title>
     <T style={s.muted}>Shown on Convert. They also lead the currency picker and feed your widgets.</T>
+    <ActionError error={favorites.error} />
     <Group>{currencyCodes.map(code => {
-      const on = draft.includes(code);
-      return <Pressable key={code} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`${code}, ${currencyNames[code]}`}
-        onPress={() => toggle(code)} style={({ pressed }) => [s.listRow, pressed && { backgroundColor: c.fill }]}>
+      const on = favorites.favorites.includes(code);
+      return <Pressable key={code} disabled={favorites.pending(code)} accessibilityRole="checkbox" aria-checked={on} aria-busy={favorites.pending(code)} aria-disabled={favorites.pending(code)} accessibilityLabel={`${code}, ${currencyNames[code]}`}
+        onPress={() => { haptic('select'); void favorites.toggle(code); }} style={({ pressed }) => [s.listRow, pressed && { backgroundColor: c.fill }]}>
         <Flag code={code} />
         <View style={{ flex: 1 }}><T style={{ fontWeight: '600' }}>{code}</T><T style={s.muted}>{currencyNames[code]}</T></View>
         <Icon name={on ? 'checkmark.circle.fill' : 'circle'} size={22} color={on ? c.accent : c.line} fallback={on ? '\u2713' : '\u25cb'} />

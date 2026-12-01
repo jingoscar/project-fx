@@ -1,6 +1,8 @@
 import type { ExpoConfig } from 'expo/config';
 
 const bundleIdentifier = process.env.IOS_BUNDLE_ID || 'com.jwgconsulting.pouchy.app';
+const channel = process.env.EXPO_PUBLIC_RELEASE_CHANNEL;
+if (channel && channel !== 'internal' && channel !== 'app-store') throw new Error('EXPO_PUBLIC_RELEASE_CHANNEL must be internal or app-store.');
 const config: ExpoConfig = {
   name: 'Pouchy',
   slug: 'pouchy',
@@ -9,7 +11,7 @@ const config: ExpoConfig = {
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
-  platforms: ['ios', 'web'],
+  platforms: ['ios'],
   ios: {
     bundleIdentifier,
     appleTeamId: '7PM3FT67TF',
@@ -41,6 +43,7 @@ const config: ExpoConfig = {
     },
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
+      NSPhotoLibraryAddUsageDescription: 'Pouchy saves a story image or video to Photos only when you choose Save in the share sheet.',
       PouchyAppGroup: `group.${bundleIdentifier}`,
       PouchyProProduct: process.env.IOS_PRO_PRODUCT_ID || `${bundleIdentifier}.pro`,
     },
@@ -50,6 +53,5 @@ const config: ExpoConfig = {
     cameraPermission: 'Pouchy can use a photo you take as a trip background. Photos stay on your iPhone.',
     microphonePermission: 'Pouchy never records audio. iOS requires this note because the photo picker can also open the camera.',
   }]],
-  web: { name: 'Pouchy', favicon: './assets/favicon.png' },
 };
 export default config;

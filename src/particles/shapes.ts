@@ -67,7 +67,7 @@ function fireworksParts(tints: ParticleTints): Part[] {
     pathPart(path(burst(150, 118, 100, 16)), tints),
   ];
 }
-function pathPart(path: SkPath, tints: ParticleTints): Part {
+export function pathPart(path: SkPath, tints: ParticleTints): Part {
   const b = path.computeTightBounds();
   return { draw: canvas => canvas.drawPath(path, paint()), bounds: { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height }, color: tints.color, scatterColor: tints.scatterColor };
 }
@@ -117,7 +117,7 @@ function rasterize(parts: Part[], f: Fit, width: number, height: number) {
 }
 const rgba = (color: string) => Array.from(Skia.Color(color));
 
-export interface SampleOptions { count: number; padding: number; radius?: number; push?: number; version: number; rand?: () => number }
+export interface SampleOptions { count: number; padding: number; radius?: number; push?: number; version: number; rand?: () => number; bounds?: Bounds }
 export const MAX_POOL = 60000;
 // Returns every inked pixel of the fitted, centred shape as respawn targets (uniform over the shape, like the original).
 export function samplePool(parts: Part[], width: number, height: number, options: SampleOptions): Pool {
@@ -125,7 +125,7 @@ export function samplePool(parts: Part[], width: number, height: number, options
   const empty: Pool = { version: options.version, xs: [], ys: [], part: [], rest: [], scatter: [], width, height, radius: 0, push: 0 };
   if (!parts.length || options.count <= 0 || width <= 0 || height <= 0) return empty;
   // Pass 1 uses font metrics, which include empty space above capitals; pass 2 refits to the inked pixels.
-  const rough = fit(union(parts.map(p => p.bounds)), width, height, options.padding);
+  const rough = fit(options.bounds ?? union(parts.map(p => p.bounds)), width, height, options.padding);
   const first = rough && rasterize(parts, rough, width, height);
   if (!rough || !first) return empty;
   let minX = width, minY = height, maxX = -1, maxY = -1;
@@ -143,7 +143,8 @@ export function samplePool(parts: Part[], width: number, height: number, options
     left: toShape(minX, rough.ox, rough.bounds.left), right: toShape(maxX + 1, rough.ox, rough.bounds.left),
     top: toShape(minY, rough.oy, rough.bounds.top), bottom: toShape(maxY + 1, rough.oy, rough.bounds.top),
   }, width, height, options.padding);
-  const owner = (tight && rasterize(parts, tight, width, height)) || first;
+  // Maps keep their geographic viewBox: tight ink bounds would move the hit targets.
+  const owner = options.bounds ? first : (tight && rasterize(parts, tight, width, height)) || first;
   const pool = { ...empty, rest: parts.flatMap(p => rgba(p.color)), scatter: parts.flatMap(p => rgba(p.scatterColor)) };
   let inked = 0;
   for (let i = 0; i < owner.length; i++) if (owner[i]) inked++;

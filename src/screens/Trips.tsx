@@ -4,26 +4,31 @@ import { type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { BlurView } from 'expo-blur';
 import { randomUUID } from 'expo-crypto';
 import Decimal from 'decimal.js';
-import { adjustTripRange, amount, categories, categoryTotals, csv, dateFromISO, finishDate, formatDay, freeTripLimit, localDate, major, outsideTrip, money, pace, parseAmount, separator, total,
+import { amount, categories, categoryTotals, csv, finishDate, formatDay, freeTripLimit, localDate, major, outsideTrip, money, pace, parseAmount, separator, total,
   tripCount, tripCountries, tripDays, tripSchema, tripStage, countryCurrencies, type Expense, type Pace, type Trip, type TripStage } from '../domain';
 import { countries, countryCodes, type CountryCode } from '../data/world';
 import { useModelContext } from '../model';
+import { useAction } from '../useAction';
 import { UserError } from '../errors';
 import { navigation, openNewTrip, type Routes } from '../navigation';
 import { alpha, countryTint, tripColors, tripTint } from '../tint';
-import { Badge, Button, Card, Field, Group, Hero, Icon, Label, ListRow, Meter, Orbit, Page, Press, ProTag, Segmented, Stat, T, categoryColors, categorySymbols, haptic, useTheme } from '../ui';
+import { ActionError, Badge, Button, Card, Field, Group, Hero, Icon, Label, ListRow, Meter, Orbit, Page, PendingStatus, Press, ProTag, Segmented, Stat, T, categoryColors, categorySymbols, haptic, useTheme } from '../ui';
 import { possibleDuplicate } from '../autolog';
 import { CurrencyPicker } from '../components/CurrencyPicker';
 import { AppleSignIn, canPromoteSignIn } from '../components/AppleSignIn';
-import { backgroundUri, backgroundsSupported, dropBackground, keepBackground, pickBackground } from '../services/backgrounds';
+import { backgroundUri, dropBackground, keepBackground, pickBackground } from '../services/backgrounds';
 import { Flag } from '../components/Flag';
-import { DateField } from '../components/DateField';
+import { DateRangeField } from '../components/DateField';
 import type { HeaderAction } from '../components/ScreenHeader';
 import { sharePdf, shareTextFile } from '../services/export';
 import { reportHtml } from '../report';
 import { MultiPicker } from '../components/MultiPicker';
+import { ExpenseRow } from '../components/ExpenseRow';
+import { EverydayLedger } from './Everyday';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { WorldMap } from '../components/WorldMap';
+import { PassportMap } from '../components/PassportMap';
+import { TripStoryCard } from '../components/TripStoryCard';
 
 const stageLabel: Record<TripStage, string> = { planned: 'Planned', active: 'In progress', visited: 'Completed' };
 const stageSymbol = { planned: 'calendar', active: 'airplane', visited: 'checkmark.seal.fill' } as const;
@@ -47,33 +52,49 @@ function StagePill({ trip }: { trip: Trip }) {
 
 export function TripScreen() {
   const model = useModelContext();
+  const exportTask = useAction();
+  const ledgerTask = useAction('storage');
   const [ledger, setLedger] = useState(model.preferences.ledger);
   useEffect(() => setLedger(model.preferences.ledger), [model.preferences.ledger]);
   const trip = model.records.find((r): r is Trip => r.kind === 'trip' && !r.deleted && r.id === model.preferences.activeTrip);
   const shown = ledger === 'trip' ? trip : undefined;
-  const exporter = ledger === 'everyday' || shown ? exportAction(model, shown) : null;
+  const everydayOpen = model.everyday === 'open';
+  const exporter = ledger === 'everyday' && everydayOpen || shown ? exportAction(model, shown, exportTask) : null;
+  const everydaySettings = ledger === 'everyday' && everydayOpen && model.preferences.everyday.setup;
   return <Page tint={shown ? tripTint(shown) : undefined}>
-    <ScreenHeader title={ledger === 'everyday' ? 'Everyday.' : trip ? 'Your trip.' : 'Your next trip.'}
-      actions={[...exporter ? [exporter] : [], ...shown ? [{ label: 'Edit trip', icon: 'pencil' as const, onPress: () => navigation.navigate('TripEdit', { id: shown.id }) }] : []]} />
-    <Segmented options={ledgers} value={ledger} onChange={next => {
-      setLedger(next); model.updatePreferences({ ledger: next }).catch(e => model.setError(e, 'storage'));
+    <ScreenHeader notifications title={ledger === 'everyday' ? 'Everyday.' : trip ? 'Your trip.' : 'Your next trip.'}
+      actions={[...exporter ? [exporter] : [], ...shown ? [{ label: 'Edit trip', icon: 'pencil' as const, onPress: () => navigation.navigate('TripEdit', { id: shown.id }) }] : [],
+        ...everydaySettings ? [{ label: 'Everyday background', icon: 'photo.on.rectangle' as const, onPress: () => navigation.navigate('EverydayBackground') },
+          { label: 'Everyday settings', icon: 'slider.horizontal.3' as const, onPress: () => navigation.navigate('EverydaySetup') }] : []]} />
+    <Segmented options={ledgers} value={ledger} disabled={ledgerTask.pending} onChange={next => {
+      void ledgerTask.run(async () => {
+        const previous = ledger;
+        setLedger(next);
+        try { await model.updatePreferences({ ledger: next }); }
+        catch (e) { setLedger(previous); throw e; }
+      });
     }} />
+    {exportTask.pending && <PendingStatus label="Preparing export..." />}
+    <ActionError error={exportTask.error ?? ledgerTask.error} />
+    {model.importingWallet && <PendingStatus label="Importing Apple Pay purchases..." />}
+    <ActionError error={model.importError} />
+    {model.importError && <Button secondary title="Retry purchase import" onPress={model.importWallet} />}
     {ledger === 'everyday' ? <EverydayLedger /> : trip ? <TripLedger trip={trip} /> : <NoTrip />}
   </Page>;
 }
 // Pro-only. Everyone sees the menu so the feature is discoverable; picking an item without Pro opens the paywall.
-function exportAction(model: ReturnType<typeof useModelContext>, trip: Trip | undefined): HeaderAction {
+function exportAction(model: ReturnType<typeof useModelContext>, trip: Trip | undefined, task: ReturnType<typeof useAction>): HeaderAction {
   const expenses = model.records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === (trip?.id ?? null));
   const home = trip?.home ?? model.preferences.home;
   const dates = expenses.map(e => e.date).sort();
   const file = (trip?.name ?? 'Everyday').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'Pouchy';
-  const run = (work: () => Promise<void>) => model.pro ? void model.attempt(work) : navigation.navigate('Pro', { reason: 'export' });
-  return { label: 'Export', icon: 'square.and.arrow.up', onPress: () => {}, menu: [
-    { label: 'PDF report', icon: 'doc.richtext', onPress: () => run(() => sharePdf(`${file}.pdf`, reportHtml({
+  const run = (work: () => Promise<void>) => model.pro ? void task.run(work) : navigation.navigate('Pro', { reason: 'export' });
+  return { label: task.pending ? 'Preparing export...' : 'Export', disabled: task.pending, icon: 'square.and.arrow.up', onPress: () => {}, menu: [
+    { label: 'PDF report', disabled: task.pending, icon: 'doc.richtext', onPress: () => run(() => sharePdf(`${file}.pdf`, reportHtml({
       title: trip?.name ?? 'Everyday spending', home, expenses, monthly: !trip,
       subtitle: trip ? `${formatDay(trip.start)} \u2013 ${formatDay(trip.end)}` : dates.length ? `${formatDay(dates[0])} \u2013 ${formatDay(dates[dates.length - 1])}` : 'No purchases yet',
     }))) },
-    { label: 'Spreadsheet (CSV)', icon: 'tablecells', onPress: () => run(() => shareTextFile(`${file}.csv`, csv({ home }, expenses), 'text/csv')) },
+    { label: 'Spreadsheet (CSV)', disabled: task.pending, icon: 'tablecells', onPress: () => run(() => shareTextFile(`${file}.csv`, csv({ home }, expenses), 'text/csv')) },
   ] };
 }
 const ledgers = [{ value: 'trip' as const, title: 'Trip' }, { value: 'everyday' as const, title: 'Everyday' }];
@@ -83,7 +104,7 @@ function NoTrip() {
   return <>
     <Hero style={{ gap: 6 }}><Orbit height={150} /><T style={[s.display, s.white]}>Go further.{'\n'}Know the cost.</T></Hero>
     <T style={s.muted}>Create a trip to keep every purchase together. You can use as many currencies as your itinerary needs.</T>
-    <Button title="Create a trip" icon="plus" onPress={() => openNewTrip(model.canCreateTrip)} />
+    <Button title="Create a trip" icon="plus" onPress={() => openNewTrip(model.canCreateTrip, model.entitlementReady)} />
     <Button secondary title="Choose from Passport" icon="globe.americas" onPress={() => navigation.navigate('Main', { screen: 'Passport' })} /></>;
 }
 function TripLedger({ trip }: { trip: Trip }) {
@@ -131,16 +152,7 @@ function TripLedger({ trip }: { trip: Trip }) {
     <Button title="Add expense" icon="plus" tint={tint} onPress={() => navigation.navigate('Main', { screen: 'Convert' })} />
     {trip.budget !== null && <PaceCard trip={trip} spent={spent} expenses={expenses} tint={tint} />}
     <Spread spread={spread} spent={spent} home={trip.home} />
-    <Press onPress={() => { haptic('select'); if (model.pro) navigation.navigate('Story', { tripId: trip.id }); else navigation.navigate('Pro', { reason: 'story' }); }}
-      accessibilityRole="button" accessibilityLabel="Your trip story">
-      <Hero style={[s.row, { padding: 18 }]}>
-        <View style={{ flex: 1, gap: 4 }}>
-          <View style={[s.row, { justifyContent: 'flex-start' }]}><Label light>Trip story</Label>{!model.pro && <ProTag light />}</View>
-          <T style={[s.heading, s.white]}>Relive {trip.name}</T>
-        </View>
-        <Icon name="play.circle.fill" size={34} color="#fff" />
-      </Hero>
-    </Press>
+    <TripStoryCard trip={trip} />
     {!!expenses.length && <Field label="Find an expense" value={filter} onChangeText={setFilter} placeholder="Search" />}
     {!expenses.length && <T style={s.muted}>No purchases logged. Converting a price never adds one automatically.</T>}
     {byDay.map(day => <View key={day.date} style={{ gap: 8 }}>
@@ -150,62 +162,8 @@ function TripLedger({ trip }: { trip: Trip }) {
     </View>)}
     <Button secondary title={trip.completed ? 'Reopen trip' : 'Finish trip'} icon={trip.completed ? 'arrow.uturn.backward' : 'flag.checkered'} onPress={() => setConfirmFinish(true)} />
     {confirmFinish && <Card><T>{trip.completed ? 'Reopen this trip for more expenses?' : `Finish this trip on ${formatDay(finishDate(trip))}? Your records remain editable and free to read.${tripCountries(trip).length ? '' : ' Add destinations in Edit trip to see it on your Passport map.'}`}</T><Button title="Confirm" onPress={() => model.attempt(async () => {
-      await model.save(trip.completed ? { ...trip, completed: false } : { ...trip, completed: true, end: finishDate(trip) }); setConfirmFinish(false); await model.syncNow();
+      await model.save(trip.completed ? { ...trip, completed: false } : { ...trip, completed: true, end: finishDate(trip) }); setConfirmFinish(false); void model.syncNow();
     })} /><Button secondary title="Cancel" onPress={() => setConfirmFinish(false)} /></Card>}
-  </>;
-}
-// Spending outside any trip, valued in the preferred home currency and summarised by calendar month.
-function EverydayLedger() {
-  const model = useModelContext();
-  const { c, s } = useTheme();
-  const [filter, setFilter] = useState('');
-  const home = model.preferences.home;
-  const expenses = model.records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === null);
-  const valuedIn = (e: Expense) => e.rate?.home ?? home;
-  const today = localDate();
-  const month = expenses.filter(e => e.date.startsWith(today.slice(0, 7)) && valuedIn(e) === home);
-  const spent = total(month);
-  const missing = month.filter(e => e.homeAmount === null).length;
-  const review = expenses.filter(e => e.review).length;
-  const spread = categoryTotals(month).filter(x => x.spent !== '0');
-  const shown = [...expenses].sort((a, b) => b.date.localeCompare(a.date) || b.occurredAt.localeCompare(a.occurredAt))
-    .filter(e => `${e.name} ${e.category} ${e.currency}`.toLowerCase().includes(filter.toLowerCase()));
-  const byDay = shown.reduce<{ date: string; items: Expense[] }[]>((groups, e) => {
-    const last = groups[groups.length - 1];
-    if (last?.date === e.date) last.items.push(e); else groups.push({ date: e.date, items: [e] });
-    return groups;
-  }, []);
-  return <>
-    <Hero style={{ gap: 12 }}>
-      <Label light>{new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(dateFromISO(today))}</Label>
-      <View style={{ gap: 2 }}>
-        <Label light>Spent this month</Label>
-        <T adjustsFontSizeToFit numberOfLines={1} style={[s.amount, s.white]}>{money(spent, home)}</T>
-      </View>
-      <View style={[s.row, { marginTop: 4 }]}>
-        <Stat light label={month.length === 1 ? 'purchase' : 'purchases'} value={String(month.length)} />
-        <Stat light label="per day" value={amount(new Decimal(spent).div(Number(today.slice(8))).toDecimalPlaces(0).toFixed(0), home, { compact: true })} />
-        <Stat light label="to check" value={String(review)} />
-      </View>
-    </Hero>
-    {!!missing && <T accessibilityRole="alert" style={[s.muted, { color: c.danger }]}>{missing} unconverted expense(s) excluded from this total. Open them to add a rate.</T>}
-    <Button title="Add expense" icon="plus" onPress={() => navigation.navigate('ExpenseEdit', { currency: home })} />
-    {!model.preferences.autoLog && <Press accessibilityRole="button" accessibilityLabel="Set up Apple Pay auto-log" onPress={() => { haptic('select'); navigation.navigate('AutoLog'); }}>
-      <Card style={s.row}>
-        <Badge icon="wave.3.right" />
-        <View style={{ flex: 1, gap: 2 }}><T style={{ fontWeight: '600' }}>Log Apple Pay automatically</T>
-          <T style={s.muted}>Every tap lands here, or in the trip you're on.</T></View>
-        <Icon name="chevron.right" size={13} color={c.muted} fallback={'\u203a'} />
-      </Card>
-    </Press>}
-    <Spread spread={spread} spent={spent} home={home} />
-    {!!expenses.length && <Field label="Find an expense" value={filter} onChangeText={setFilter} placeholder="Search" />}
-    {!expenses.length && <T style={s.muted}>Groceries, coffee, the commute. Spending outside your trips lives here.</T>}
-    {byDay.map(day => <View key={day.date} style={{ gap: 8 }}>
-      <View style={[s.row, { paddingHorizontal: 4 }]}><Label>{formatDay(day.date)}</Label>
-        <T style={[s.muted, { fontVariant: ['tabular-nums'] }]}>{money(total(day.items.filter(e => valuedIn(e) === home)), home)}</T></View>
-      <Group>{day.items.map(e => <ExpenseRow key={e.id} expense={e} home={valuedIn(e)} duplicate={possibleDuplicate(e, model.records)} />)}</Group>
-    </View>)}
   </>;
 }
 function Spread({ spread, spent, home }: { spread: ReturnType<typeof categoryTotals>; spent: string; home: Trip['home'] }) {
@@ -224,23 +182,6 @@ function Spread({ spread, spent, home }: { spread: ReturnType<typeof categoryTot
     </View>)}
   </Card>;
 }
-function ExpenseRow({ expense: e, home, duplicate }: { expense: Expense; home: Trip['home']; duplicate: boolean }) {
-  const { c, s } = useTheme();
-  return <Press scale={0.98} accessibilityRole="button" accessibilityLabel={`Edit ${e.name || e.category}${e.review ? ', needs a check' : ''}${duplicate ? ', possible duplicate' : ''}`}
-    onPress={() => { haptic('select'); navigation.navigate('ExpenseEdit', { id: e.id }); }}>
-    <View style={s.listRow}>
-      <Badge icon={categorySymbols[e.category]} color={categoryColors[e.category]} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <View style={s.row}><T numberOfLines={1} style={{ flex: 1, fontWeight: '600' }}>{e.name || e.category}</T>
-          {e.review && <View style={[s.pill, { minHeight: 20, paddingHorizontal: 8, backgroundColor: alpha(c.accent, 0.14) }]}>
-            <T style={[s.small, { color: c.accent, fontWeight: '600' }]}>Auto</T></View>}
-          <T style={[{ fontWeight: '600', fontVariant: ['tabular-nums'] }, e.homeAmount === null && { color: c.danger }]}>{e.homeAmount === null ? 'Unconverted' : money(e.homeAmount, home)}</T></View>
-        <View style={[s.row, { justifyContent: 'flex-start', gap: 6 }]}><Flag code={e.currency} size={16} />
-          <T numberOfLines={1} style={[s.muted, { flex: 1 }, duplicate && { color: c.warning }]}>{duplicate ? 'Possible duplicate' : `${money(e.amount, e.currency)} / ${e.actual ? 'Actual charge' : 'Saved estimate'}`}</T></View>
-      </View>
-    </View>
-  </Press>;
-}
 const paceCopy = (p: Pace, home: Trip['home'], trip: Trip) => ({
   upcoming: { icon: 'calendar' as const, tone: 'muted' as const, text: `Starts ${formatDay(trip.start)}. That's the daily pace across ${p.daysLeft} ${p.daysLeft === 1 ? 'day' : 'days'}.` },
   steady: { icon: 'checkmark.circle.fill' as const, tone: 'success' as const, text: 'On pace. Spending is within an even daily plan.' },
@@ -251,6 +192,10 @@ const paceCopy = (p: Pace, home: Trip['home'], trip: Trip) => ({
 function PaceCard({ trip, spent, expenses, tint }: { trip: Trip; spent: string; expenses: Expense[]; tint: string }) {
   const model = useModelContext();
   const { c, s } = useTheme();
+  if (!model.entitlementReady) return <Card>
+    {model.entitlementError ? <Button secondary title="Retry purchase check" onPress={model.reconcilePro} /> : <PendingStatus label="Checking budget pacing access..." />}
+    <ActionError error={model.entitlementError} />
+  </Card>;
   if (!model.pro) return <Press accessibilityRole="button" accessibilityLabel="Budget pacing, a Pro feature" onPress={() => { haptic('select'); navigation.navigate('Pro', { reason: 'pace' }); }}>
     <Card style={s.row}>
       <Badge icon="gauge.with.needle.fill" color={tint} />
@@ -292,6 +237,7 @@ function PaceCard({ trip, spent, expenses, tint }: { trip: Trip; spent: string; 
 // Every trip, newest first: planned and active trips lead, completed trips follow as stamps in the passport.
 export function PassportScreen() {
   const model = useModelContext();
+  const opening = useAction('storage');
   const { c, s } = useTheme();
   const order: Record<TripStage, number> = { active: 0, planned: 1, visited: 2 };
   const trips = model.records.filter((r): r is Trip => r.kind === 'trip' && !r.deleted)
@@ -303,10 +249,13 @@ export function PassportScreen() {
   const daysAway = travelled.reduce((sum, t) => sum + tripDays(t), 0);
   const used = tripCount(model.records);
   const map = <WorldMap visited={visited.map(code => [code, countryTint(code)])} planned={planned} />;
-  return <Page><ScreenHeader title="Passport." actions={[{ label: 'New trip', icon: 'plus', onPress: () => openNewTrip(model.canCreateTrip) }]} />
-    {model.pro ? <Hero style={{ gap: 14 }}>
+  return <Page><ScreenHeader title="Passport." notifications actions={[{ label: 'New trip', icon: 'plus', onPress: () => openNewTrip(model.canCreateTrip, model.entitlementReady) }]} />
+    {!model.entitlementReady ? <Card>
+      {model.entitlementError ? <Button title="Retry purchase check" onPress={model.reconcilePro} /> : <PendingStatus label="Checking your purchase..." />}
+      <ActionError error={model.entitlementError} />
+    </Card> : model.pro ? <Hero style={{ gap: 14 }}>
       <View style={s.row}><Label light>Your world</Label><ProTag light /></View>
-      {map}
+      <PassportMap visited={visited.map(code => [code, countryTint(code)])} planned={planned} trips={trips} />
       <View style={s.row}>
         <Stat light label={visited.length === 1 ? 'country' : 'countries'} value={String(visited.length)} />
         <Stat light label={continents === 1 ? 'continent' : 'continents'} value={`${continents}/7`} />
@@ -325,16 +274,18 @@ export function PassportScreen() {
         </View>
       </Hero>
     </Press>}
-    {!model.pro && <Card style={{ gap: 8 }}>
+    {model.entitlementReady && !model.pro && <Card style={{ gap: 8 }}>
       <View style={s.row}><T style={{ fontWeight: '600' }}>{Math.min(used, freeTripLimit)} of {freeTripLimit} free trips used</T>
         {used >= freeTripLimit && <T style={s.link} onPress={() => navigation.navigate('Pro', { reason: 'trips' })}>Go unlimited</T>}</View>
       <Meter value={(used / freeTripLimit) * 100} color={used >= freeTripLimit ? c.accent : c.ink} height={6} label="Free trips used" />
       <T style={s.muted}>Every trip you create stays readable and editable, whatever happens.</T>
     </Card>}
     <Label>Every trip</Label>
+    {opening.pending && <PendingStatus label="Opening trip..." />}
+    <ActionError error={opening.error} />
     {!trips.length && <T style={s.muted}>Your trips will live here. All your records remain readable for free.</T>}
-    {trips.map(trip => <Press key={trip.id} scale={0.98} accessibilityRole="button" accessibilityLabel={`Open ${trip.name}`}
-      onPress={() => { haptic('select'); void model.attempt(async () => {
+    {trips.map(trip => <Press key={trip.id} scale={0.98} disabled={opening.pending} aria-busy={opening.pending} aria-disabled={opening.pending} accessibilityRole="button" accessibilityLabel={`Open ${trip.name}`}
+      onPress={() => { haptic('select'); void opening.run(async () => {
         await model.updatePreferences({ activeTrip: trip.id, source: trip.source, ledger: 'trip' }); navigation.navigate('Main', { screen: 'Trip' });
       }); }}>
       <Hero tint={tripTint(trip)} image={backgroundUri(trip.background)} style={{ gap: 8 }}>
@@ -344,7 +295,7 @@ export function PassportScreen() {
           <T adjustsFontSizeToFit numberOfLines={1} style={[s.stat, s.white, { flexShrink: 1 }]}>{money(total(tripExpenses(model.records, trip.id)), trip.home)}</T></View>
       </Hero>
     </Press>)}
-    <Button title="Start a new trip" icon="plus" onPress={() => openNewTrip(model.canCreateTrip)} />
+    <Button title="Start a new trip" icon="plus" onPress={() => openNewTrip(model.canCreateTrip, model.entitlementReady)} />
   </Page>;
 }
 const countryItems = [...countryCodes].sort((a, b) => countries[a].name.localeCompare(countries[b].name))
@@ -355,7 +306,10 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
   const model = useModelContext();
   const existing = model.records.find((r): r is Trip => r.kind === 'trip' && r.id === route.params.id);
   // Decided once on open: saving the new trip changes the count, and the form must not flip to a paywall mid-save.
-  const [allowed] = useState(() => !!existing || model.canCreateTrip);
+  const [allowed, setAllowed] = useState<boolean | null>(() => existing ? true : model.entitlementReady ? model.canCreateTrip : null);
+  const saving = useAction('storage');
+  const picking = useAction();
+  useEffect(() => { if (allowed === null && model.entitlementReady) setAllowed(model.canCreateTrip); }, [allowed, model.entitlementReady, model.canCreateTrip]);
   const [id] = useState(() => existing?.id ?? randomUUID());
   const [color, setColor] = useState(existing?.color);
   const [background, setBackground] = useState(existing?.background);
@@ -373,6 +327,8 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
   const tripLength = Math.max(1, Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86400000) + 1);
   const outside = existing ? model.records.filter(r => r.kind === 'expense' && !r.deleted && r.tripId === existing.id && outsideTrip(r.date, { start, end })).length : 0;
   const { c, s } = useTheme();
+  if (allowed === null) return <Page><ScreenHeader title="New trip." />{!model.entitlementError && <PendingStatus label="Checking trip allowance..." />}
+    <ActionError error={model.entitlementError} />{model.entitlementError && <Button title="Retry" onPress={model.reconcilePro} />}</Page>;
   if (!allowed) return <Page><ScreenHeader title="New trip." />
     <Hero style={{ gap: 8 }}><Label light>{`${freeTripLimit} of ${freeTripLimit} free trips used`}</Label><T style={[s.display, s.white]}>Ready for{'\n'}the next one?</T></Hero>
     <T style={s.muted}>Free includes {freeTripLimit} trips. Pro unlocks unlimited trips with a one-time purchase. Your existing trips stay fully open either way.</T>
@@ -394,10 +350,7 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
     </Hero>
     <Card>
       <Field label="Trip name" placeholder="Optional" value={name} onChangeText={setName} maxLength={80} />
-      <View style={[s.row, { gap: 10 }]}>
-        <View style={{ flex: 1 }}><DateField label="Start date" testID="trip-start" value={start} onChange={next => { const range = adjustTripRange(next, end); setStart(range.start); setEnd(range.end); }} /></View>
-        <View style={{ flex: 1 }}><DateField label="End date" testID="trip-end" value={end} minimumDate={start} onChange={setEnd} /></View>
-      </View>
+      <DateRangeField label="Trip dates" testID="trip-dates" value={{ start, end }} onChange={range => { setStart(range.start); setEnd(range.end); }} />
       {!!outside && <T style={s.muted}>{outside} recorded {outside === 1 ? 'expense falls' : 'expenses fall'} outside these dates and will still count.</T>}
     </Card>
     <MultiPicker label="Destinations" hint="Sets the trip's color and fills in your Passport map." sheetTitle="Destinations." searchLabel="Search countries" items={countryItems} selected={places}
@@ -409,7 +362,7 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
         if (suggested && suggested !== home) setSource(suggested);
       }} />
     <Card style={{ gap: 12 }}>
-      <Label>{backgroundsSupported ? 'Colour & photo' : 'Colour'}</Label>
+      <Label>Colour & photo</Label>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {swatches.map(([label, hex]) => {
           const selected = color === hex;
@@ -423,11 +376,12 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
           </Press>;
         })}
       </View>
-      {backgroundsSupported && <View style={[s.row, { justifyContent: 'flex-start', gap: 8 }]}>
+      <View style={[s.row, { justifyContent: 'flex-start', gap: 8 }]}>
         <Button secondary icon="photo" title={picked || background ? 'Change photo' : 'Add background photo'}
-          onPress={() => void model.attempt(async () => { const uri = await pickBackground(); if (uri) setPicked(uri); })} />
-        {(picked || background) && <Button secondary destructive icon="trash" title="Remove" onPress={() => { setPicked(null); setBackground(undefined); }} />}
-      </View>}
+          disabled={saving.pending} loading={picking.pending} onPress={() => picking.run(async () => { const uri = await pickBackground(); if (uri) setPicked(uri); })} />
+        {(picked || background) && <Button secondary destructive icon="trash" title="Remove" disabled={saving.pending || picking.pending} onPress={() => { setPicked(null); setBackground(undefined); }} />}
+      </View>
+      <ActionError error={picking.error} />
     </Card>
     {locked ? <Card style={s.row}><Icon name="lock.fill" size={16} color={c.muted} /><Flag code={home} size={20} /><T style={[s.muted, { flex: 1 }]}>Home currency: {home}. Locked to preserve recorded totals.</T></Card>
       : <CurrencyPicker label="Trip home currency" value={home} onChange={setHome} />}
@@ -438,7 +392,7 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
       {categories.map(cat => <Field key={cat} label={`${cat} in ${home}`} value={budgets[cat] ?? ''} keyboardType="decimal-pad"
         onChangeText={text => setBudgets(current => ({ ...current, [cat]: text }))} />)}
     </Card> : <Group><ListRow icon="slider.horizontal.3" title="Category budgets and daily pace" detail="Pro" onPress={() => navigation.navigate('Pro', { reason: 'pace' })} /></Group>}
-    <Button title="Save trip" icon="checkmark" tint={tint} onPress={() => model.attempt(async () => {
+    <Button title="Save trip" icon="checkmark" tint={tint} disabled={picking.pending} loading={saving.pending} onPress={() => saving.run(async () => {
       // Re-checked at save: another device may have synced trips in while this form was open.
       if (!existing && !model.canCreateTrip) throw new UserError(`Free includes ${freeTripLimit} trips. Unlock Pro for unlimited trips.`);
       const parsedBudgets = Object.fromEntries(categories.flatMap(cat => budgets[cat]?.trim() ? [[cat, parseAmount(budgets[cat]!, home)]] : []));
@@ -448,9 +402,11 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
         currencies: existing?.currencies ?? [], countries: places, color, background: photo,
         // Free users can't see category budgets, so their edits keep whatever a Pro device stored.
         budgets: model.pro ? parsedBudgets : existing?.budgets ?? {} });
-      await model.save(trip); await model.updatePreferences({ activeTrip: trip.id, source, ledger: 'trip' });
-      if (existing?.background !== photo) dropBackground(existing?.background);
-      nav.goBack(); await model.syncNow();
+      await model.save(trip, { activeTrip: trip.id, source, ledger: 'trip' });
+      if (existing?.background !== photo) {
+        try { dropBackground(existing?.background); } catch (e) { model.setError(e, 'storage'); }
+      }
+      nav.goBack(); void model.syncNow();
     })} />
     {!existing && canPromoteSignIn(model.namespace) && <Card style={{ gap: 12 }}>
       <View style={[s.row, { justifyContent: 'flex-start', alignItems: 'flex-start' }]}><Badge icon="icloud.fill" />
@@ -458,6 +414,6 @@ export function TripEditScreen({ route, navigation: nav }: NativeStackScreenProp
           <T style={s.muted}>Sign in to keep every trip safe and on all your devices. Free and optional.</T></View></View>
       <AppleSignIn />
     </Card>}
-    {model.error ? <T accessibilityRole="alert" style={{ color: c.danger }}>{model.error.message}</T> : null}
+    <ActionError error={saving.error} />
   </Page>;
 }

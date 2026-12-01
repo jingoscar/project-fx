@@ -11,6 +11,8 @@ import * as Haptics from 'expo-haptics';
 import { HeaderHeightContext, HeaderShownContext } from '@react-navigation/elements';
 import type { Expense, Trend } from './domain';
 import { ELECTRIC, alpha, shade } from './tint';
+import { useAction } from './useAction';
+import type { Issue } from './errors';
 
 export { ELECTRIC } from './tint';
 
@@ -55,7 +57,6 @@ export const categoryColors: Record<Expense['category'], string> = {
   Food: '#FF9500', Transport: '#007AFF', Stay: '#5856D6', Experiences: '#FF2D55', Shopping: '#34C759', Other: '#8E8E93',
 };
 const liquid = isLiquidGlassAvailable();
-const webBlur = Platform.OS === 'web' ? { overflow: 'hidden', backdropFilter: 'blur(24px) saturate(180%)' } as ViewStyle : null;
 
 export function useTheme() {
   const system = useColorScheme();
@@ -140,23 +141,10 @@ export function Sheen({ strength = 0.16 }: { strength?: number }) {
     </Svg>
   </View>;
 }
-// Fixed frosted-grey canvas behind every page: a quiet vertical gradient, no hue.
-export function Backdrop() {
-  const { c } = useTheme();
-  const id = useSvgId();
-  return <View style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}>
-    <Svg width="100%" height="100%">
-      <Defs><LinearGradient id={id} x1="0%" y1="0%" x2="0%" y2="100%">
-        {c.backdrop.map((color, i) => <Stop key={color} offset={i / (c.backdrop.length - 1)} stopColor={color} />)}
-      </LinearGradient></Defs>
-      <Rect width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
-  </View>;
-}
 export function Glass({ style, interactive = false, tint, ...props }: ViewProps & { interactive?: boolean; tint?: ColorValue }) {
   const { s, dark } = useTheme();
   if (liquid) return <GlassView {...props} isInteractive={interactive} tintColor={tint} colorScheme={dark ? 'dark' : 'light'} style={[s.glass, style]} />;
-  return <View {...props} style={[s.glass, s.glassFallback, webBlur, tint ? { backgroundColor: tint } : null, style]} />;
+  return <View {...props} style={[s.glass, s.glassFallback, tint ? { backgroundColor: tint } : null, style]} />;
 }
 export function Card({ style, ...props }: ViewProps) {
   const { s } = useTheme();
@@ -164,16 +152,16 @@ export function Card({ style, ...props }: ViewProps) {
 }
 // The lit, coloured surface of the app. Ink by default; a trip passes its destination tint for a gradient and a coloured shadow.
 // The shadow lives on an outer wrapper because the inner surface clips its sheen with overflow: hidden.
-export function Hero({ style, children, tint, image, ...props }: ViewProps & { tint?: string; image?: string }) {
+export function Hero({ style, children, tint, image, art, ...props }: ViewProps & { tint?: string; image?: string; art?: React.ReactNode }) {
   const { c, s, dark } = useTheme();
   const glow = tint && !dark ? `0 14px 34px ${alpha(tint, 0.3)}` : c.depth;
   return <View style={{ borderRadius: 26, borderCurve: 'continuous', boxShadow: glow }}>
     <View {...props} style={[s.card, s.hero, { backgroundColor: tint ?? c.heroInk, borderColor: c.heroEdge },
-      tint && Platform.OS !== 'web' ? { experimental_backgroundImage: `linear-gradient(155deg, ${tint} 0%, ${shade(tint)} 100%)` } : null, style]}>
+      tint ? { experimental_backgroundImage: `linear-gradient(155deg, ${tint} 0%, ${shade(tint)} 100%)` } : null, style]}>
       {image && <Image source={{ uri: image }} resizeMode="cover" style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />}
-      {/* A scrim keeps the white type legible over any photo; a missing file just shows the tint underneath. */}
-      {image && <View style={[StyleSheet.absoluteFill, Platform.OS === 'web' ? { backgroundColor: 'rgba(0,0,0,0.45)' }
-        : { experimental_backgroundImage: 'linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.6) 100%)' }]} />}
+      {art && <View style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{art}</View>}
+      {/* A scrim keeps the white type legible over any photo or scene; a missing file just shows the tint underneath. */}
+      {(image || art) && <View style={[StyleSheet.absoluteFill, { experimental_backgroundImage: 'linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.6) 100%)' }]} />}
       <DarkSurface><Sheen strength={tint ? 0.24 : 0.14} />{children}</DarkSurface>
     </View>
   </View>;
@@ -184,17 +172,19 @@ export function Group({ children }: { children: React.ReactNode }) {
     {React.Children.toArray(children).map((child, i) => <React.Fragment key={i}>{i > 0 && <View style={s.separator} />}{child}</React.Fragment>)}
   </View>;
 }
-export function ListRow({ icon, title, detail, onPress, destructive = false, trailing }: {
-  icon?: SFSymbol; title: string; detail?: string; onPress: () => void; destructive?: boolean; trailing?: React.ReactNode;
+export function ListRow({ icon, title, detail, onPress, destructive = false, trailing, pending = false, disabled = false }: {
+  icon?: SFSymbol; title: string; detail?: string; onPress: () => void | Promise<unknown>; destructive?: boolean; trailing?: React.ReactNode; pending?: boolean; disabled?: boolean;
 }) {
   const { c, s } = useTheme();
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={() => { haptic('select'); onPress(); }}
+  const action = useAction();
+  pending ||= action.pending;
+  return <View><Pressable accessibilityRole="button" accessibilityLabel={title} disabled={pending || disabled} aria-busy={pending} aria-disabled={pending || disabled} onPress={() => { haptic('select'); void action.run(onPress); }}
     style={({ pressed }) => [s.listRow, pressed && { backgroundColor: c.fill }]}>
     {icon && <Badge icon={icon} color={destructive ? c.danger : undefined} />}
     <View style={{ flex: 1 }}><T style={destructive && { color: c.danger }}>{title}</T>{!!detail && <T style={s.muted}>{detail}</T>}</View>
-    {trailing}
-    <Icon name="chevron.right" size={13} color={c.muted} fallback={'\u203a'} />
-  </Pressable>;
+    {pending ? <ActivityIndicator color={c.accent} /> : trailing}
+    {!pending && <Icon name="chevron.right" size={13} color={c.muted} fallback={'\u203a'} />}
+  </Pressable><ActionError error={action.error} /></View>;
 }
 export function Button({ title, onPress, secondary = false, destructive = false, disabled = false, loading = false, icon, testID, tint }: {
   /** Return a promise to show a spinner on this button until it settles. */
@@ -203,22 +193,30 @@ export function Button({ title, onPress, secondary = false, destructive = false,
   tint?: string;
 }) {
   const { c, s } = useTheme();
-  const [pending, setPending] = useState(false);
-  loading ||= pending;
+  const action = useAction();
+  loading ||= action.pending;
   const off = disabled || loading;
   const fill = destructive ? c.danger : tint ?? c.ink;
   const fg = secondary ? destructive ? c.danger : c.ink : tint || destructive ? '#fff' : c.inverse;
-  const content = loading ? <ActivityIndicator color={fg} />
-    : <>{icon && <Icon name={icon} size={17} color={fg} />}<T style={[s.buttonText, { color: fg }]}>{title}</T></>;
-  return <Press accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: off, busy: loading }} testID={testID}
+  const content = <>{loading ? <ActivityIndicator color={fg} /> : icon && <Icon name={icon} size={17} color={fg} />}<T style={[s.buttonText, { color: fg }]}>{title}</T></>;
+  return <View style={{ gap: 6 }}><Press accessibilityRole="button" accessibilityLabel={title} aria-disabled={off} aria-busy={loading} testID={testID}
     disabled={off} onPress={() => {
       haptic(secondary ? 'select' : 'tap');
-      const result = onPress();
-      if (result) { setPending(true); void result.finally(() => setPending(false)); }
+      void action.run(onPress);
     }}>
     {secondary ? <Glass interactive style={s.button}>{content}</Glass>
       : <View style={[s.button, s.clip, { backgroundColor: fill }]}>{tint && <Sheen strength={0.22} />}{content}</View>}
-  </Press>;
+  </Press><ActionError error={action.error} /></View>;
+}
+export function ActionError({ error }: { error: Issue | null }) {
+  const { c, s } = useTheme();
+  return error ? <T accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.small, { color: c.danger }]}>{error.title}. {error.message}{error.kind !== 'input' ? ` Ref ${error.code}` : ''}</T> : null;
+}
+export function PendingStatus({ label }: { label: string }) {
+  const { c, s } = useTheme();
+  return <View aria-busy style={[s.row, { justifyContent: 'flex-start' }]}>
+    <ActivityIndicator color={c.accent} size="small" /><T accessibilityLiveRegion="polite" style={s.muted}>{label}</T>
+  </View>;
 }
 export function Field({ label, ...props }: TextInputProps & { label: string }) {
   const { c, s, dark } = useTheme();
@@ -270,12 +268,10 @@ export function Page({ children, compact = false, scrollEnabled = true, tint, fi
   const underHeader = useContext(HeaderShownContext) && Platform.OS === 'ios' && !inSheet;
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
   // iOS walks each first child to find the ScrollView that collapses large titles and drives the frosted scroll edge,
-  // so on native the ScrollView must be the page's only child: the grey gradient is the root view's own background.
+  // so the ScrollView must be the page's only child: the grey gradient is the root view's own background.
   // (Fabric mounts children in zIndex order, so a sibling backdrop would be found first and break the header.)
-  const native = Platform.OS !== 'web';
   const stops = tint ? [`${alpha(tint, dark ? 0.3 : 0.14)} 0%`, `${c.backdrop[0]} 36%`, `${c.backdrop[1]} 70%`, `${c.backdrop[2]} 100%`] : c.backdrop;
-  return <View style={inSheet ? { flex: 1 } : { flex: 1, backgroundColor: c.bg, experimental_backgroundImage: native ? `linear-gradient(to bottom, ${stops.join(', ')})` : undefined }}>
-    {!native && !inSheet && <Backdrop />}
+  return <View style={inSheet ? { flex: 1 } : { flex: 1, backgroundColor: c.bg, experimental_backgroundImage: `linear-gradient(to bottom, ${stops.join(', ')})` }}>
     {/* Insets come from the screen itself, so they include the native tab bar, not just the home indicator. */}
     {fixed ? <ScreenSafeAreaView edges={{ bottom: true }} style={[s.page, compact && s.compact, { flex: 1 }, underHeader && { paddingTop: headerHeight + 6 }]}>{children}</ScreenSafeAreaView>
       // React Native turns on inset adjustment after creating the ScrollView, at offset 0. iOS 27 no longer moves it to
@@ -287,32 +283,23 @@ export function Page({ children, compact = false, scrollEnabled = true, tint, fi
 }
 export function Sheet({ visible, onClose, onDismiss, children }: { visible: boolean; onClose: () => void; onDismiss?: () => void; children: React.ReactNode }) {
   const { c, s } = useTheme();
-  const native = Platform.OS !== 'web';
-  // iOS: no bottom edge, so content scrolls under the home indicator instead of stopping at a hard line.
+  // No bottom edge, so content scrolls under the home indicator instead of stopping at a hard line. Sheets dismiss by swipe.
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} onDismiss={onDismiss}>
-    <SafeAreaView edges={native ? [] : ['top', 'bottom']}
-      style={{ flex: 1, backgroundColor: c.bg, experimental_backgroundImage: native ? `linear-gradient(to bottom, ${c.backdrop.join(', ')})` : undefined }}>
-      {!native && <Backdrop />}
+    <SafeAreaView edges={[]} style={{ flex: 1, backgroundColor: c.bg, experimental_backgroundImage: `linear-gradient(to bottom, ${c.backdrop.join(', ')})` }}>
       <View style={s.grabber} />
-      {/* Native sheets dismiss by swipe; web has no swipe, so it keeps an explicit close. */}
-      {Platform.OS === 'web' && <View style={s.sheetHeader}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Done" hitSlop={8} onPress={() => { haptic('select'); onClose(); }}>
-          <Glass interactive style={s.pill}><T style={[s.chipText, { color: c.accent }]}>Done</T></Glass>
-        </Pressable>
-      </View>}
       <InSheet.Provider value>{children}</InSheet.Provider>
     </SafeAreaView>
   </Modal>;
 }
-export function Chip({ title, selected, onPress, icon, leading, tint }: { title: string; selected: boolean; onPress: () => void; icon?: SFSymbol; leading?: React.ReactNode; tint?: string }) {
+export function Chip({ title, selected, onPress, icon, leading, tint, disabled = false }: { title: string; selected: boolean; onPress: () => void; icon?: SFSymbol; leading?: React.ReactNode; tint?: string; disabled?: boolean }) {
   const { c, s } = useTheme();
   const onText = tint ? '#fff' : c.inverse;
   const content = <>{leading}{icon && <Icon name={icon} size={14} color={selected ? onText : c.ink} />}<T style={[s.chipText, selected && { color: onText }]}>{title}</T></>;
-  return <Press onPress={() => { haptic('select'); onPress(); }} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected }}>
+  return <Press disabled={disabled} onPress={() => { haptic('select'); onPress(); }} accessibilityRole="button" accessibilityLabel={title} aria-selected={selected} aria-disabled={disabled}>
     {selected ? <View style={[s.chip, { backgroundColor: tint ?? c.ink }]}>{content}</View> : <Glass interactive style={s.chip}>{content}</Glass>}
   </Press>;
 }
-export function Segmented<V extends string>({ options, value, onChange }: { options: { value: V; title: string }[]; value: V; onChange: (value: V) => void }) {
+export function Segmented<V extends string>({ options, value, onChange, disabled = false }: { options: { value: V; title: string }[]; value: V; onChange: (value: V) => void; disabled?: boolean }) {
   const { c, s, dark } = useTheme();
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);
@@ -330,7 +317,7 @@ export function Segmented<V extends string>({ options, value, onChange }: { opti
     <View style={{ flexDirection: 'row' }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {!!segment && <Animated.View style={[{ position: 'absolute', top: 0, bottom: 0, width: segment, borderRadius: 17, borderCurve: 'continuous',
         backgroundColor: dark ? 'rgba(255,255,255,0.16)' : c.solid, boxShadow: dark ? undefined : '0 1px 3px rgba(10,10,12,0.12)' }, thumb]} />}
-      {options.map(o => <Pressable key={o.value} accessibilityRole="tab" accessibilityState={{ selected: o.value === value }}
+      {options.map(o => <Pressable key={o.value} disabled={disabled} accessibilityRole="tab" aria-selected={o.value === value} aria-disabled={disabled}
         onPress={() => { if (o.value !== value) { haptic('select'); onChange(o.value); } }}
         style={{ flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
         <T numberOfLines={1} style={[s.chipText, { fontWeight: o.value === value ? '600' : '500' }]}>{o.title}</T>
@@ -396,7 +383,6 @@ function makeStyles(c: Palette) {
     proTag: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, height: 22, borderRadius: 11, alignSelf: 'flex-start' },
     proTagText: { fontFamily: fonts.semibold, fontSize: 10, lineHeight: 14, letterSpacing: 0.8 },
     grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.line, marginTop: 8, marginBottom: 12 },
-    sheetHeader: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 4 },
   });
 }
 const themes = {

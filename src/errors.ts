@@ -35,7 +35,7 @@ export function toIssue(error: unknown, context: ErrorContext = 'app'): Issue | 
   const code = String(record.code ?? '');
   if (code === 'ERR_REQUEST_CANCELED' || code === 'ERR_CANCELED') return null;
   if (name === 'UserError') return make(error, 'input', 'Check this', text, false);
-  if (name === 'SyncConflict') return make(error, 'sync', 'Changed on another device', 'Open Settings and choose which version to keep.', false);
+  if (name === 'SessionEnded') return make(error, 'auth', 'Sign in again to sync', 'Your records are safe on this iPhone. Sign in with Apple in Settings to upload them.', false);
   if (name === 'AbortError' || /timed? ?out|aborted/i.test(text)) {
     if (context === 'rates') return make(error, 'timeout', 'Rates are slow', 'The rate service took too long to answer.');
     return make(error, 'timeout', 'That took too long', 'Please check your connection and try again.');
@@ -64,6 +64,11 @@ export const inputMessage = (error: unknown, fallback: string) => (error instanc
 
 type Listener = (issue: Issue, fatal: boolean) => void;
 const listeners = new Set<Listener>();
+const reporters = new Set<(issue: Issue, context: ErrorContext) => void>();
+export function subscribeReports(listener: (issue: Issue, context: ErrorContext) => void) {
+  reporters.add(listener);
+  return () => { reporters.delete(listener); };
+}
 const recent: { code: string; kind: IssueKind; at: number }[] = [];
 const lastPublished = new Map<string, number>();
 export function subscribeIssues(listener: Listener) {
@@ -74,7 +79,10 @@ export function subscribeIssues(listener: Listener) {
 export function report(error: unknown, context: ErrorContext = 'app'): Issue | null {
   const issue = toIssue(error, context);
   if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn(`[Pouchy] ${issue?.code ?? 'cancelled'}`, error);
-  if (issue) { recent.push({ code: issue.code, kind: issue.kind, at: Date.now() }); if (recent.length > 20) recent.shift(); }
+  if (issue) {
+    recent.push({ code: issue.code, kind: issue.kind, at: Date.now() }); if (recent.length > 20) recent.shift();
+    reporters.forEach(listener => listener(issue, context));
+  }
   return issue;
 }
 // Used by process-wide hooks; identical issues inside three seconds are collapsed.

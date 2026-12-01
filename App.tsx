@@ -9,28 +9,45 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { DarkTheme, DefaultTheme, NavigationContainer, StackActions } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ModelProvider, useModelContext } from './src/model';
+import { useAction } from './src/useAction';
 import { parseLink } from './src/domain';
 import { navigation, type Routes } from './src/navigation';
 import { travelNative } from './modules/travel-native';
 import { MainTabs } from './src/tabs';
 import { TripEditScreen } from './src/screens/Trips';
 import { ExpenseScreen } from './src/screens/Expense';
-import { ProScreen, StoryScreen } from './src/screens/Premium';
+import { ProScreen } from './src/screens/Premium';
+import { StoryScreen } from './src/screens/Story';
+import { storyAvailable } from './src/components/StoryCanvas';
 import { AutoLogScreen } from './src/screens/AutoLog';
+import { EverydayBackgroundScreen, EverydaySetupScreen } from './src/screens/Everyday';
+import { PiggyEditScreen, PiggyScreen } from './src/screens/Piggy';
 import { RatesScreen } from './src/screens/Rates';
+import { NotificationsScreen } from './src/screens/Notifications';
 import { Intro } from './src/screens/Intro';
-import { Button, Glass, Icon, Page, T, fontFiles, useTheme } from './src/ui';
+import { LaunchSplash } from './src/components/LaunchSplash';
+import { isLaunchLink, rememberOnboarded, splashAllowed } from './src/launch';
+import { ActionError, Button, Glass, Icon, Page, T, fontFiles, useTheme } from './src/ui';
 import { alpha } from './src/tint';
 import { UserError, report, type IssueKind } from './src/errors';
 import { installGlobalErrorHandlers } from './src/globalErrors';
+import { installNotificationHistory } from './src/notifications';
 import { refreshAlerts } from './src/services/alerts';
 import { translucentHeader } from './src/header';
 import { AppErrorBoundary } from './src/components/ErrorBoundary';
+import { signedInOnly } from './src/components/SignInGate';
 import type { SFSymbol } from 'expo-symbols';
 
+installNotificationHistory();
 installGlobalErrorHandlers();
 
 const Stack = createNativeStackNavigator<Routes>();
+// Screens that create or change records ask guests to sign in instead.
+const TripEdit = signedInOnly(TripEditScreen, 'New trip.');
+const ExpenseEdit = signedInOnly(ExpenseScreen, 'Expense.');
+const AutoLog = signedInOnly(AutoLogScreen, 'Auto-log.');
+const Piggy = signedInOnly(PiggyScreen, 'Piggybank.');
+const PiggyEdit = signedInOnly(PiggyEditScreen, 'Piggybank.');
 // Native iOS close button for sheets (a Liquid Glass "x" on iOS 26).
 const closeItem = (close: () => void) => ({ type: 'button' as const, label: 'Close', accessibilityLabel: 'Close', icon: { type: 'sfSymbol' as const, name: 'xmark' as const }, onPress: close });
 const issueSymbol: Record<IssueKind, SFSymbol> = {
@@ -52,7 +69,7 @@ const sink = () => {
 const project = (velocity: number) => { 'worklet'; return (velocity / 1000) * 0.998 / (1 - 0.998); };
 const rubberband = (over: number) => { 'worklet'; return (over * 100 * 0.55) / (100 + 0.55 * over); };
 function Toast({ tone, kind, action, onDismiss, children }: {
-  tone: 'error' | 'notice'; kind?: IssueKind; action?: { title: string; onPress: () => void }; onDismiss: () => void; children: React.ReactNode;
+  tone: 'error' | 'notice'; kind?: IssueKind; action?: { title: string; onPress: () => void; pending?: boolean }; onDismiss: () => void; children: React.ReactNode;
 }) {
   const { c, s } = useTheme();
   const calm = kind === 'offline' || kind === 'input' || kind === 'rates' || kind === 'sync' || kind === 'timeout';
@@ -86,9 +103,9 @@ function Toast({ tone, kind, action, onDismiss, children }: {
             <Icon name={tone === 'error' && kind ? issueSymbol[kind] : 'checkmark.circle.fill'} size={20} color={color} />
           </View>
           <View style={{ flex: 1, gap: 2 }}>{children}</View>
-          {action && <Pressable accessibilityRole="button" hitSlop={8} onPress={action.onPress}
+          {action && <Pressable accessibilityRole="button" accessibilityLabel={action.title} aria-busy={action.pending} aria-disabled={action.pending} disabled={action.pending} hitSlop={8} onPress={action.onPress}
             style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 16, borderRadius: 18, justifyContent: 'center', backgroundColor: c.fill, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
-            <T style={[s.chipText, { color: c.accent }]}>{action.title}</T>
+            {action.pending ? <ActivityIndicator color={c.accent} /> : <T style={[s.chipText, { color: c.accent }]}>{action.title}</T>}
           </Pressable>}
         </Glass>
       </Animated.View>
@@ -102,17 +119,27 @@ function AppContent() {
   const base = dark ? DarkTheme : DefaultTheme;
   const navTheme = { ...base, colors: { ...base.colors, primary: c.accent, background: c.bg, card: c.solid, text: c.ink, border: c.line } };
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
-  const launched = useRef(false);
-  if (model.ready) launched.current = true;
+  const undo = useAction('storage');
+  const [launch, setLaunch] = useState<'play' | 'skip' | null>(null);
+  // Only the first open waits on the records. Signing in or out later keeps the navigator (and the screen behind
+  // a sign-in card) mounted while the other account opens.
+  const opened = useRef(false);
+  if (model.ready) opened.current = true;
   useEffect(() => {
-    Linking.getInitialURL().then(setPendingUrl).catch(e => model.setError(e));
     const listener = Linking.addEventListener('url', event => setPendingUrl(event.url));
     // A tap can land before JS loads (cold launch), so native holds it until taken.
-    const takeTap = () => { const url = travelNative?.takeNotificationLink(); if (url) setPendingUrl(url); };
-    takeTap();
+    const takeTap = () => { const url = travelNative?.takeNotificationLink(); if (url) setPendingUrl(url); return !!url; };
+    let linked = takeTap();
+    // Only a real URL may replace the pending link: an empty initial URL must not erase a notification tap taken above.
+    const initial = Linking.getInitialURL().then(url => { if (url) { setPendingUrl(url); linked ||= isLaunchLink(url); } }).catch(e => model.setError(e));
+    void Promise.all([initial, splashAllowed()]).then(([, allowed]) => setLaunch(allowed && !linked ? 'play' : 'skip'));
     const tapped = travelNative?.addListener('notificationOpened', takeTap);
     return () => { listener.remove(); tapped?.remove(); };
   }, []);
+  // The splash plays only on devices that have finished the Intro.
+  useEffect(() => {
+    if (model.ready) void rememberOnboarded(model.preferences.onboarded).catch(e => report(e, 'storage'));
+  }, [model.ready, model.preferences.onboarded]);
   useEffect(() => {
     const refresh = () => void refreshAlerts().catch(e => report(e, 'app'));
     refresh();
@@ -157,22 +184,29 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [model.error]);
   useEffect(() => {
-    if (!model.notice) return;
+    if (!model.notice || undo.pending) return;
     const timer = setTimeout(() => model.setNotice(null), 6000);
     return () => clearTimeout(timer);
-  }, [model.notice]);
+  }, [model.notice, undo.pending]);
   return <View style={{ flex: 1, backgroundColor: c.bg }}>
-    {!model.ready && !launched.current ? <Page><ActivityIndicator color={c.accent} /><T style={{ textAlign: 'center' }}>Opening your records...</T>{model.error && <Button title="Retry" onPress={() => model.attempt(async () => { await model.reload(); })} />}</Page>
+    {!opened.current ? <Page><ActivityIndicator color={c.accent} /><T accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>Opening your records...</T><ActionError error={model.error} />{model.error && <Button title="Retry" onPress={() => model.attempt(async () => { await model.reload(); })} />}</Page>
       : !model.preferences.onboarded ? <Animated.View key="welcome" exiting={FadeOut.duration(240)} style={{ flex: 1 }}><Intro /></Animated.View>
         : <NavigationContainer ref={navigation} theme={navTheme} onReady={() => void handleLink()}>
           <Stack.Navigator screenOptions={{ ...translucentHeader(c), headerBackButtonDisplayMode: 'minimal', contentStyle: { backgroundColor: c.bg } }}>
             <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
-            <Stack.Screen name="TripEdit" component={TripEditScreen} options={({ navigation: nav }) => ({ title: 'Trip', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
-            <Stack.Screen name="ExpenseEdit" component={ExpenseScreen} options={({ navigation: nav }) => ({ title: 'Expense', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
-            <Stack.Screen name="Story" component={StoryScreen} options={{ title: 'Trip story' }} />
+            <Stack.Screen name="TripEdit" component={TripEdit} options={({ navigation: nav }) => ({ title: 'Trip', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
+            <Stack.Screen name="ExpenseEdit" component={ExpenseEdit} options={({ navigation: nav }) => ({ title: 'Expense', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
+            <Stack.Screen name="Story" component={StoryScreen} options={storyAvailable
+              ? { presentation: 'transparentModal', headerShown: false, animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }
+              : { title: 'Trip story' }} />
             <Stack.Screen name="Pro" component={ProScreen} options={({ navigation: nav }) => ({ title: 'Pro', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
-            <Stack.Screen name="AutoLog" component={AutoLogScreen} options={{ title: 'Auto-log' }} />
+            <Stack.Screen name="AutoLog" component={AutoLog} options={{ title: 'Auto-log' }} />
+            <Stack.Screen name="EverydaySetup" component={EverydaySetupScreen} options={{ presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
+            <Stack.Screen name="EverydayBackground" component={EverydayBackgroundScreen} options={({ navigation: nav }) => ({ title: 'Background', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
+            <Stack.Screen name="Piggy" component={Piggy} options={{ title: 'Piggybank' }} />
+            <Stack.Screen name="PiggyEdit" component={PiggyEdit} options={({ navigation: nav }) => ({ title: 'Piggybank', presentation: 'modal', unstable_headerLeftItems: () => [closeItem(nav.goBack)] })} />
             <Stack.Screen name="Rates" component={RatesScreen} options={{ title: 'Rates' }} />
+            <Stack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
           </Stack.Navigator>
         </NavigationContainer>}
     {/* Clears the floating tab bar and its rate accessory. */}
@@ -184,12 +218,16 @@ function AppContent() {
         {model.error.kind !== 'input' && <T style={[s.muted, { fontSize: 11 }]}>Ref {model.error.code}</T>}
       </Toast>}
       {model.notice && <Toast tone="notice" onDismiss={() => model.setNotice(null)}
-        action={model.notice.undo ? { title: 'Undo', onPress: () => void model.attempt(async () => {
-          await model.save(model.notice!.undo!); model.setNotice(null); await model.syncNow();
+        action={model.notice.undo ? { title: 'Undo', pending: undo.pending, onPress: () => void undo.run(async () => {
+          const record = model.notice?.undo;
+          if (!record) return;
+          await model.save(record); model.setNotice(null); void model.syncNow();
         }) } : undefined}>
         <T accessibilityLiveRegion="polite" style={{ fontWeight: '600' }}>{model.notice.text}</T>
       </Toast>}
+      <ActionError error={undo.error} />
     </View>
+    <LaunchSplash decision={launch} ready={model.ready || !!model.error} home={model.preferences.home} />
   </View>;
 }
 export default function App() {
@@ -202,7 +240,9 @@ function Shell() {
   useEffect(() => { if (fontError) report(fontError, 'app'); }, [fontError]);
   return <View style={{ flex: 1, backgroundColor: dark ? '#000' : '#DCDCE0' }}>
     <View style={{ flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: c.bg }}>
-      {(fontsLoaded || fontError) && <ModelProvider><AppContent /></ModelProvider>}
+      {(fontsLoaded || fontError) ? <ModelProvider><AppContent /></ModelProvider>
+        // Same black as the native launch screen, so the splash takes over without a flash.
+        : <View style={{ flex: 1, backgroundColor: '#000' }} />}
     </View>
   </View>;
 }

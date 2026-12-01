@@ -6,6 +6,15 @@ import WidgetKit
 public class TravelNativeModule: Module {
   private var updates: Task<Void, Never>?
   private var tapObserver: NSObjectProtocol?
+  private var receivedObserver: NSObjectProtocol?
+  private var diagnosticsAllowed: Bool {
+#if DEBUG
+    return true
+#else
+    // TestFlight uses a sandbox receipt. A production or missing receipt fails closed.
+    return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+#endif
+  }
   private var productID: String {
     Bundle.main.object(forInfoDictionaryKey: "PouchyProProduct") as? String ?? ""
   }
@@ -21,10 +30,37 @@ public class TravelNativeModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("TravelNative")
-    Events("entitlementChanged", "notificationOpened")
+    Constants(["diagnosticsAllowed": self.diagnosticsAllowed, "storyVersion": 2, "globeVersion": 1])
+    View(StoryCanvasView.self) {
+      Events("onError")
+      Prop("scene") { (view: StoryCanvasView, value: String) in view.setScene(value) }
+      Prop("playing") { (view: StoryCanvasView, value: Bool) in view.playing = value }
+      Prop("poster") { (view: StoryCanvasView, value: Bool) in view.poster = value }
+      Prop("reducedMotion") { (view: StoryCanvasView, value: Bool) in view.reducedMotion = value }
+      OnViewDidUpdateProps { (view: StoryCanvasView) in view.updatePlayback() }
+    }
+    View(GlobeCanvasView.self) {
+      ViewName("Globe")
+      Events("onCountry", "onError")
+      Prop("state") { (view: GlobeCanvasView, value: String) in view.globe.setState(value) }
+      Prop("focus") { (view: GlobeCanvasView, value: String) in view.globe.setFocus(value) }
+      Prop("interactive") { (view: GlobeCanvasView, value: Bool) in view.globe.interactive = value }
+      Prop("paused") { (view: GlobeCanvasView, value: Bool) in view.globe.paused = value }
+      Prop("reducedMotion") { (view: GlobeCanvasView, value: Bool) in view.globe.reducedMotion = value }
+    }
+    AsyncFunction("exportStory") { (json: String, format: String, reduced: Bool) async throws -> String in
+      do { return try await StoryExporter.shared.export(json: json, format: format, reduced: reduced) }
+      catch is CancellationError { throw StoryCancelledError() }
+    }
+    AsyncFunction("cancelStoryExport") { () async in await StoryExporter.shared.cancel() }
+    AsyncFunction("scheduleReminders") { (json: String) async throws in try await PiggyReminders.replace(with: json) }
+    Events("entitlementChanged", "notificationOpened", "notificationReceived")
     OnCreate {
       self.tapObserver = NotificationCenter.default.addObserver(forName: NotificationTapSubscriber.tapped, object: nil, queue: nil) { [weak self] _ in
         self?.sendEvent("notificationOpened")
+      }
+      self.receivedObserver = NotificationCenter.default.addObserver(forName: NotificationTapSubscriber.received, object: nil, queue: nil) { [weak self] _ in
+        self?.sendEvent("notificationReceived")
       }
       self.updates = Task { [weak self] in
         for await verification in Transaction.updates {
@@ -39,8 +75,10 @@ public class TravelNativeModule: Module {
     OnDestroy {
       self.updates?.cancel()
       if let tapObserver = self.tapObserver { NotificationCenter.default.removeObserver(tapObserver) }
+      if let receivedObserver = self.receivedObserver { NotificationCenter.default.removeObserver(receivedObserver) }
     }
     Function("takeNotificationLink") { () -> String? in NotificationTapSubscriber.take() }
+    AsyncFunction("readNotificationHistory") { () async -> [[String: String]] in await NotificationTapSubscriber.history() }
     AsyncFunction("entitled") { () async -> Bool in await self.hasEntitlement() }
     AsyncFunction("product") { () async throws -> [String: String] in
       guard let product = try await Product.products(for: [self.productID]).first else {

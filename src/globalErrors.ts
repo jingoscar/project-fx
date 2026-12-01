@@ -1,4 +1,4 @@
-import { LogBox, Platform } from 'react-native';
+import { LogBox } from 'react-native';
 import { publish, report } from './errors';
 
 let installed = false;
@@ -21,8 +21,4 @@ export function installGlobalErrorHandlers() {
     onUnhandled: (_id: number, error: unknown) => handle(error, false),
     onHandled: () => undefined,
   });
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    window.addEventListener('unhandledrejection', event => { event.preventDefault(); handle(event.reason, false); });
-    window.addEventListener('error', event => { event.preventDefault(); handle(event.error ?? event.message, false); });
-  }
 }

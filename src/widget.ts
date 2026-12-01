@@ -18,12 +18,14 @@ function tripStatus(trip: Trip, today: string) {
   return until === 1 ? 'Starts tomorrow' : `Starts in ${until} days`;
 }
 // "Hide trip spend" keeps trips on the widget but drops every amount.
-export function widgetSnapshot({ records, preferences, pro, source, home, rates, previous = [], today = localDate(), now = new Date() }: {
-  records: RecordData[]; preferences: Preferences; pro: boolean; source: Currency; home: Currency; rates: (Rate | null)[];
+// Guests keep no records, so their widget shows rates only and asks them to open Pouchy for the rest.
+export function widgetSnapshot({ records, preferences, pro, signedIn = true, source, home, rates, previous = [], today = localDate(), now = new Date() }: {
+  records: RecordData[]; preferences: Preferences; pro: boolean; signedIn?: boolean; source: Currency; home: Currency; rates: (Rate | null)[];
   /** Previous published rates, for the widget's up/down mark when it can't fetch them itself. */
   previous?: (Rate | null)[]; today?: string; now?: Date;
 }) {
-  const trips = records.filter((r): r is Trip => r.kind === 'trip' && !r.deleted)
+  const kept = signedIn ? records : [];
+  const trips = kept.filter((r): r is Trip => r.kind === 'trip' && !r.deleted)
     .sort((a, b) => stageOrder[tripStage(a, today)] - stageOrder[tripStage(b, today)] || b.start.localeCompare(a.start)).slice(0, 20);
   const tintFor = (currency: Currency) => {
     const trip = trips.find(t => tripCurrencies(t).includes(currency));
@@ -32,7 +34,7 @@ export function widgetSnapshot({ records, preferences, pro, source, home, rates,
   };
   const hidden = preferences.hideSpend;
   // Everyday totals use the same rule as the ledger: only expenses valued in the preferred home currency count.
-  const everyday = records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === null && (r.rate?.home ?? home) === home);
+  const everyday = kept.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === null && (r.rate?.home ?? home) === home);
   const days = Array.from({ length: 7 }, (_, i) => {
     const day = dateFromISO(today);
     day.setDate(day.getDate() - 6 + i);
@@ -42,14 +44,14 @@ export function widgetSnapshot({ records, preferences, pro, source, home, rates,
   });
   return {
     version: 2, source, home, tripId: preferences.activeTrip ?? '', pro, updatedAt: now.toISOString(), flags: currencyFlags,
-    everyday: { home, days },
+    everyday: pro && signedIn ? { home, days } : null,
     pairs: widgetSources(source, home, preferences.favorites).map(code => {
       const rate = rates.find(r => r?.source === code && r.home === home) ?? null;
       const before = previous.find(r => r?.source === code && r.home === home) ?? null;
       return { source: code, home, value: rate?.value ?? null, date: rate?.date ?? null, previous: rateTrend(rate, before) ? before!.value : null, tint: tintFor(code) };
     }),
     trips: trips.map(trip => {
-      const expenses = records.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === trip.id);
+      const expenses = kept.filter((r): r is Expense => r.kind === 'expense' && !r.deleted && r.tripId === trip.id);
       const spent = total(expenses);
       const daily = pace(trip, spent, today)?.daily ?? null;
       return {

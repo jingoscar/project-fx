@@ -54,10 +54,39 @@ export const expenseSchema = z.object({
   actual: z.boolean(), category: categorySchema, name: z.string().max(80), note: z.string().max(500),
   date: dateSchema, occurredAt: z.string().datetime(), timezone: z.string().max(100),
   source: z.enum(['manual', 'wallet']).default('manual'), review: z.boolean().default(false),
+  // Everyday only. Unset means "no opinion"; the newest explicit mark for a merchant starts or stops its monthly series.
+  repeat: z.boolean().optional(),
+  // A deposit into a piggybank that counts as Everyday spending.
+  piggyId: z.string().uuid().optional(),
 });
 export type Expense = z.infer<typeof expenseSchema>;
-export const recordSchema = z.union([tripSchema, expenseSchema]);
-export type RecordData = Trip | Expense;
+export const reminderSchema = z.object({
+  frequency: z.enum(['daily', 'weekly', 'monthly']),
+  hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59),
+  // 1 = Sunday, matching Apple calendars; the 28th is the latest day every month has.
+  weekday: z.number().int().min(1).max(7).default(2), day: z.number().int().min(1).max(28).default(1),
+});
+export type Reminder = z.infer<typeof reminderSchema>;
+// A scene id, or the file name of an on-device photo (the image itself never syncs).
+export const backgroundSchema = z.string().regex(/^(scene:[a-z]{1,20}|[\w-]+\.(jpe?g|png|heic))$/);
+export const piggySchema = z.object({
+  ...common, kind: z.literal('piggy'), name: z.string().trim().min(1).max(60),
+  currency: currencySchema, target: minorSchema.refine(v => v !== '0' && !/^0/.test(v), 'Enter a goal above zero.'),
+  start: dateSchema, end: dateSchema,
+  // Fixed at creation: deposits are then saved as Everyday expenses linked by piggyId.
+  counts: z.boolean(),
+  background: backgroundSchema.optional(),
+  reminder: reminderSchema.nullable().default(null),
+}).refine(p => p.end >= p.start, 'The end date must be on or after the start date.');
+export type Piggy = z.infer<typeof piggySchema>;
+export const depositSchema = z.object({
+  ...common, kind: z.literal('deposit'), piggyId: z.string().uuid(),
+  direction: z.enum(['in', 'out']), amount: minorSchema.refine(v => !/^0+$/.test(v), 'Enter an amount above zero.'),
+  date: dateSchema, note: z.string().max(200).default(''),
+});
+export type Deposit = z.infer<typeof depositSchema>;
+export const recordSchema = z.union([tripSchema, expenseSchema, piggySchema, depositSchema]);
+export type RecordData = Trip | Expense | Piggy | Deposit;
 export const prefsSchema = z.object({
   home: currencySchema.default('SGD'),
   // Unset on a fresh install so Convert can ask instead of assuming a destination.
@@ -71,6 +100,15 @@ export const prefsSchema = z.object({
   ledger: z.enum(['trip', 'everyday']).default('trip'),
   autoLog: z.boolean().default(false),
   merchantCategories: z.record(z.string(), categorySchema).default({}),
+  // Device-local Everyday setup. The cycle day stops at 28 so every month has it; the budget is ignored once home changes.
+  everyday: z.object({
+    setup: z.boolean().default(false),
+    cycle: z.number().int().min(1).max(28).default(1),
+    budget: minorSchema.nullable().default(null),
+    budgetCurrency: currencySchema.nullable().default(null),
+    categories: z.array(categorySchema).max(categories.length).default([]),
+    background: backgroundSchema.nullable().default(null),
+  }).default({ setup: false, cycle: 1, budget: null, budgetCurrency: null, categories: [], background: null }),
 }).transform(p => ({ ...p, favorites: p.favorites ?? [p.home] }));
 export type Preferences = z.infer<typeof prefsSchema>;
 
@@ -88,9 +126,49 @@ export function clampDate(value: string, min?: string, max?: string) {
   if (max && value > max) return max;
   return value;
 }
-// Moving the start past the end drags the end along, keeping the trip valid instead of raising an error.
-export function adjustTripRange(start: string, end: string) {
-  return { start, end: end < start ? start : end };
+export interface DateRange { start: string; end: string }
+// Tap-tap range picking. A complete range restarts on the next tap; while waiting, only the start or a later day can end it.
+export function pickRange(draft: { start: string; end: string | null }, day: string): { start: string; end: string | null } {
+  if (draft.end !== null) return { start: day, end: null };
+  return day < draft.start ? draft : { start: draft.start, end: day };
+}
+// Inclusive: a same-day range is one day.
+export function spanDays(start: string, end: string) {
+  return Math.max(1, Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86400000) + 1);
+}
+export function shiftMonth(month: string, delta: number) {
+  const [y, m] = month.split('-').map(Number);
+  const next = new Date(y, m - 1 + delta, 1);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+}
+// Six full weeks so the calendar never changes height between months. Blank cells are null.
+export function monthGrid(month: string, firstWeekday = 0) {
+  const [y, m] = month.split('-').map(Number);
+  const lead = (new Date(y, m - 1, 1).getDay() - firstWeekday + 7) % 7;
+  const days = new Date(y, m, 0).getDate();
+  return Array.from({ length: 42 }, (_, i) => {
+    const day = i - lead + 1;
+    return day >= 1 && day <= days ? `${month}-${String(day).padStart(2, '0')}` : null;
+  });
+}
+// 0 = Sunday. Follows the locale's week where the runtime knows it, otherwise Sunday like the en-US calendar.
+export function firstWeekday(locale?: string) {
+  try {
+    const info = (new Intl.Locale(locale ?? Intl.DateTimeFormat().resolvedOptions().locale) as Intl.Locale & {
+      getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number };
+    });
+    const day = (info.getWeekInfo?.() ?? info.weekInfo)?.firstDay;
+    return day ? day % 7 : 0;
+  } catch { return 0; }
+}
+// "12 Oct 2026", "12 – 20 Oct 2026", "28 Oct – 3 Nov 2026", "28 Dec 2026 – 3 Jan 2027", in the locale's own day-month order.
+export function formatRange(start: string, end: string, locale?: string) {
+  if (start === end) return formatDay(start, locale);
+  const a = dateFromISO(start);
+  const b = dateFromISO(end);
+  if (a.getFullYear() !== b.getFullYear()) return `${formatDay(start, locale)} \u2013 ${formatDay(end, locale)}`;
+  const opener = a.getMonth() === b.getMonth() ? { day: 'numeric' } as const : { day: 'numeric', month: 'short' } as const;
+  return `${new Intl.DateTimeFormat(locale, opener).format(a)} \u2013 ${formatDay(end, locale)}`;
 }
 export function outsideTrip(date: string, trip: Pick<Trip, 'start' | 'end'>) {
   return date < trip.start || date > trip.end;

@@ -116,10 +116,41 @@ describe('date inputs', () => {
     expect(localDate(dateFromISO('2026-02-30', fallback))).toBe('2026-05-09');
     expect(localDate(dateFromISO('', fallback))).toBe('2026-05-09');
   });
-  it('keeps trips valid when the start moves past the end', async () => {
-    const { adjustTripRange } = await import('../src/domain');
-    expect(adjustTripRange('2026-10-20', '2026-10-12')).toEqual({ start: '2026-10-20', end: '2026-10-20' });
-    expect(adjustTripRange('2026-10-01', '2026-10-12')).toEqual({ start: '2026-10-01', end: '2026-10-12' });
+  it('picks a range tap by tap, never letting the end precede the start', async () => {
+    const { pickRange } = await import('../src/domain');
+    const complete = { start: '2026-10-05', end: '2026-10-12' };
+    const waiting = pickRange(complete, '2026-10-20');
+    expect(waiting).toEqual({ start: '2026-10-20', end: null });
+    expect(pickRange(waiting, '2026-10-18')).toBe(waiting);
+    expect(pickRange(waiting, '2026-10-20')).toEqual({ start: '2026-10-20', end: '2026-10-20' });
+    expect(pickRange(waiting, '2026-11-02')).toEqual({ start: '2026-10-20', end: '2026-11-02' });
+  });
+  it('counts range days inclusively across DST and month ends', async () => {
+    const { spanDays } = await import('../src/domain');
+    expect(spanDays('2026-10-20', '2026-10-20')).toBe(1);
+    expect(spanDays('2026-03-28', '2026-03-30')).toBe(3);
+    expect(spanDays('2026-12-30', '2027-01-02')).toBe(4);
+  });
+  it('lays out six-week months from the locale week start', async () => {
+    const { monthGrid, shiftMonth } = await import('../src/domain');
+    // 1 Nov 2026 is a Sunday.
+    const sunday = monthGrid('2026-11', 0);
+    expect(sunday).toHaveLength(42);
+    expect(sunday[0]).toBe('2026-11-01');
+    expect(sunday[29]).toBe('2026-11-30');
+    expect(sunday[30]).toBeNull();
+    const monday = monthGrid('2026-11', 1);
+    expect(monday.slice(0, 7)).toEqual([null, null, null, null, null, null, '2026-11-01']);
+    expect(monthGrid('2024-02', 0).filter(Boolean)).toHaveLength(29);
+    expect(shiftMonth('2026-12', 1)).toBe('2027-01');
+    expect(shiftMonth('2026-01', -1)).toBe('2025-12');
+  });
+  it('formats ranges compactly without repeating the shared month or year', async () => {
+    const { formatRange } = await import('../src/domain');
+    expect(formatRange('2026-10-12', '2026-10-12', 'en-GB')).toBe('12 Oct 2026');
+    expect(formatRange('2026-10-12', '2026-10-20', 'en-GB')).toBe('12 \u2013 20 Oct 2026');
+    expect(formatRange('2026-10-28', '2026-11-03', 'en-GB')).toBe('28 Oct \u2013 3 Nov 2026');
+    expect(formatRange('2026-12-28', '2027-01-03', 'en-GB')).toBe('28 Dec 2026 \u2013 3 Jan 2027');
   });
   it('clamps picked dates to their bounds', async () => {
     const { clampDate } = await import('../src/domain');

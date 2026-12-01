@@ -3,6 +3,7 @@
 //   node scripts/release.mjs check      verify versions, signing team, privacy manifest and public config
 //   node scripts/release.mjs bump [n]   raise the build number (or set it to n) in the app AND widget together
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const files = { app: 'ios/Pouchy/Info.plist', widget: 'ios/PouchyWidget/Info.plist' };
 const project = 'ios/Pouchy.xcodeproj/project.pbxproj';
@@ -18,8 +19,22 @@ function versions() {
   }));
 }
 function env() {
-  if (!existsSync('.env')) return {};
-  return Object.fromEntries(read('.env').split('\n').filter(l => /^[A-Z_]+=/.test(l)).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
+  const result = {};
+  for (const file of ['.env', '.env.production', '.env.local', '.env.production.local']) {
+    if (existsSync(file)) {
+      for (const line of read(file).split('\n')) {
+        const match = line.match(/^\s*(?:export\s+)?([A-Z_]+)\s*=\s*(.*)$/);
+        if (match) result[match[1]] = match[2].trim().replace(/^(['"])(.*)\1$/, '$2');
+      }
+    }
+  }
+  return { ...result, ...process.env };
+}
+export function diagnosticReleaseProblem(channel, target = 'app-store') {
+  if (!['app-store', 'internal'].includes(target)) return 'Release target must be app-store or internal.';
+  if (channel && !['app-store', 'internal'].includes(channel)) return 'EXPO_PUBLIC_RELEASE_CHANNEL must be app-store or internal.';
+  if (target === 'app-store' && channel === 'internal') return 'Testing diagnostics are enabled. Rebuild with EXPO_PUBLIC_RELEASE_CHANNEL=app-store before App Store submission.';
+  return null;
 }
 
 function bump(target) {
@@ -33,7 +48,7 @@ function bump(target) {
   console.log(`Build number set to ${next} for the app and widget.`);
 }
 
-function check() {
+function check(target = 'app-store') {
   const problems = [], notes = [];
   const v = versions();
   if (v.app.version !== v.widget.version) problems.push(`Version mismatch: app ${v.app.version}, widget ${v.widget.version}.`);
@@ -47,6 +62,8 @@ function check() {
   if (marketing.some(m => m !== v.app.version)) problems.push(`MARKETING_VERSION values ${marketing.join(', ')} differ from ${v.app.version}.`);
   if (/<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\/>/.test(read(privacy))) problems.push('PrivacyInfo.xcprivacy declares no collected data, but sync uploads user data.');
   const e = env();
+  const diagnosticProblem = diagnosticReleaseProblem(e.EXPO_PUBLIC_RELEASE_CHANNEL, target);
+  if (diagnosticProblem) problems.push(diagnosticProblem);
   for (const key of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY']) if (!e[key]) problems.push(`${key} is empty in .env; sync would be disabled in this build.`);
   if (e.EXPO_PUBLIC_DEV_PRO) notes.push('EXPO_PUBLIC_DEV_PRO is set: harmless in Release builds (they ignore it), but clear it to test real purchases.');
   for (const key of ['EXPO_PUBLIC_PRIVACY_URL', 'EXPO_PUBLIC_SUPPORT_URL']) {
@@ -60,7 +77,9 @@ function check() {
   console.log('Release check passed.');
 }
 
-const [command, arg] = process.argv.slice(2);
-if (command === 'bump') bump(arg);
-else if (command === 'check') check();
-else { console.error('Usage: node scripts/release.mjs check | bump [build]'); process.exit(2); }
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [command, arg] = process.argv.slice(2);
+  if (command === 'bump') bump(arg);
+  else if (command === 'check') check(arg);
+  else { console.error('Usage: node scripts/release.mjs check [app-store|internal] | bump [build]'); process.exit(2); }
+}

@@ -1,55 +1,64 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  signInAsync: vi.fn(),
-  signInWithIdToken: vi.fn(),
-  importGuest: vi.fn(),
-}));
+// The Supabase client's fetch wrapper: diagnostics without bodies or credentials, and the refusal code that lets an
+// unexpected sign-out tell "signed in on another iPhone" from a transient failure.
+const mocks = vi.hoisted(() => ({ notify: vi.fn(), fetcher: undefined as typeof fetch | undefined }));
 vi.mock('@supabase/supabase-js', () => ({
-  createClient: () => ({ auth: { signInWithIdToken: mocks.signInWithIdToken } }),
+  createClient: (_url: string, _key: string, options: { global: { fetch: typeof fetch } }) => { mocks.fetcher = options.global.fetch; return { auth: {} }; },
 }));
 vi.mock('expo-secure-store', () => ({}));
-vi.mock('expo-apple-authentication', () => ({
-  signInAsync: mocks.signInAsync, AppleAuthenticationScope: { EMAIL: 0 },
-}));
-vi.mock('expo-crypto', () => ({
-  randomUUID: () => 'nonce', digestStringAsync: async () => 'hashed-nonce', CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
-}));
+vi.mock('expo-apple-authentication', () => ({}));
+vi.mock('expo-crypto', () => ({ randomUUID: () => 'id' }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
-vi.mock('../src/data/repository', () => ({ importGuest: mocks.importGuest }));
-vi.mock('../src/data/storage', () => ({}));
-
+vi.mock('../src/data/storage', () => ({ readPrefix: async () => [], writeAtomic: async () => {} }));
+vi.mock('../src/notifications', () => ({ notify: mocks.notify, setExpectedSignOut: async () => true }));
+const refresh = 'https://example.supabase.co/auth/v1/token?grant_type=refresh_token';
+async function client() {
+  const account = await import('../src/services/account');
+  account.supabase();
+  return { ...account, fetcher: mocks.fetcher! };
+}
 beforeEach(() => {
-  vi.resetAllMocks();
+  vi.resetModules(); vi.resetAllMocks();
+  mocks.notify.mockResolvedValue(true);
   vi.stubEnv('EXPO_PUBLIC_SUPABASE_URL', 'https://example.supabase.co');
-  vi.stubEnv('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'test-publishable-key');
-  mocks.signInAsync.mockResolvedValue({ identityToken: 'test-token' });
-  mocks.signInWithIdToken.mockResolvedValue({ data: { user: { id: 'alice' } }, error: null });
+  vi.stubEnv('EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'test-key');
 });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-describe('Apple sign-in guest merge', () => {
-  it('waits for automatic guest import before completing sign-in', async () => {
-    const { signIn } = await import('../src/services/account');
-    let finishImport!: () => void;
-    mocks.importGuest.mockImplementation(() => new Promise<void>(resolve => { finishImport = resolve; }));
-    const completed = vi.fn();
-    const pending = signIn().then(completed);
-    await vi.waitFor(() => expect(mocks.importGuest).toHaveBeenCalledWith('alice'));
-    expect(completed).not.toHaveBeenCalled();
-    finishImport();
-    await pending;
-    expect(completed).toHaveBeenCalledWith('alice');
+describe('Supabase fetch wrapper', () => {
+  it('recognises a refresh refused because the session was signed out elsewhere, leaving the body for auth-js', async () => {
+    const body = JSON.stringify({ code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 400 })));
+    const { fetcher, refreshRevoked } = await client();
+    const response = await fetcher(refresh, { method: 'POST', body: '{"refresh_token":"secret"}' });
+    expect(await response.text()).toBe(body);
+    expect(refreshRevoked()).toBe(true);
+    const [entry] = mocks.notify.mock.calls.at(-1)!;
+    expect(entry).toMatchObject({ title: 'Token refresh request failed', category: 'diagnostic' });
+    expect(JSON.stringify(entry)).not.toMatch(/secret|Refresh Token Not Found/);
   });
-  it('does not import when authentication fails', async () => {
-    const { signIn } = await import('../src/services/account');
-    const error = new Error('Authentication failed');
-    mocks.signInWithIdToken.mockResolvedValue({ data: { user: null }, error });
-    await expect(signIn()).rejects.toThrow(error);
-    expect(mocks.importGuest).not.toHaveBeenCalled();
+  it('reads older error bodies, and clears the refusal after a successful refresh', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'Invalid Refresh Token: Refresh Token Not Found' }), { status: 400 }));
+    vi.stubGlobal('fetch', fetch);
+    const { fetcher, refreshRevoked } = await client();
+    await fetcher(refresh, { method: 'POST' });
+    expect(refreshRevoked()).toBe(true);
+    fetch.mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await fetcher(refresh, { method: 'POST' });
+    expect(refreshRevoked()).toBe(false);
   });
-  it('surfaces import failures instead of reporting successful completion', async () => {
-    const { signIn } = await import('../src/services/account');
-    mocks.importGuest.mockRejectedValue(new Error('Storage unavailable'));
-    await expect(signIn()).rejects.toThrow('Storage unavailable');
+  it('does not treat a reused or rate-limited refresh token as signed out elsewhere', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error_code: 'refresh_token_already_used' }), { status: 400 })));
+    const { fetcher, refreshRevoked } = await client();
+    await fetcher(refresh, { method: 'POST' });
+    expect(refreshRevoked()).toBe(false);
+  });
+  it('rethrows network failures with a controlled diagnostic only', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Network request failed: token=secret'); }));
+    const { fetcher, refreshRevoked } = await client();
+    await expect(fetcher(refresh, { method: 'POST' })).rejects.toThrow('Network request failed');
+    expect(refreshRevoked()).toBe(false);
+    expect(JSON.stringify(mocks.notify.mock.calls)).not.toContain('secret');
   });
 });

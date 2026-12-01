@@ -8,15 +8,20 @@ export type Routes = {
   Main: NavigatorScreenParams<Tabs>;
   TripEdit: { id?: string; countries?: CountryCode[] };
   ExpenseEdit: { id?: string; amount?: string; currency?: Currency; rate?: Rate | null };
-  Story: { tripId: string };
+  Story: { tripId: string; share?: boolean; origin?: { x: number; y: number; width: number; height: number } };
   Pro: { reason?: ProReason } | undefined;
   AutoLog: undefined;
+  EverydaySetup: undefined;
+  EverydayBackground: undefined;
+  Piggy: { id: string };
+  PiggyEdit: { id?: string };
+  Notifications: undefined;
   Rates: { source: Currency; home: Currency; manual?: string };
 };
-export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi' | 'export';
+export type ProReason = 'trips' | 'map' | 'story' | 'pace' | 'multi' | 'export' | 'everyday';
 export const navigation = createNavigationContainerRef<Routes>();
 // Free covers three trips; past that, starting another opens Pro instead. Existing trips always stay open.
-export function openNewTrip(allowed: boolean) {
-  if (allowed) navigation.navigate('TripEdit', {});
+export function openNewTrip(allowed: boolean, entitlementReady = true) {
+  if (allowed || !entitlementReady) navigation.navigate('TripEdit', {});
   else navigation.navigate('Pro', { reason: 'trips' });
 }
